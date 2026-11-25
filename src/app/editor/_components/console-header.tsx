@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { Editor } from "@/modules/access";
+import { editorCan, type Editor } from "@/modules/access";
 import { signOutAction } from "../auth-actions";
 import { linkClass, secondaryButtonClass } from "./fields";
 
@@ -24,11 +24,20 @@ export function ConsoleHeader({ editor }: { editor: Editor }) {
               Console home
             </Link>
           </li>
-          <li>
-            <Link href="/editor/products/new" className={linkClass}>
-              Create a Product
-            </Link>
-          </li>
+          {editorCan(editor, "catalog:edit") && (
+            <li>
+              <Link href="/editor/products/new" className={linkClass}>
+                Create a Product
+              </Link>
+            </li>
+          )}
+          {editorCan(editor, "ingestion:view") && (
+            <li>
+              <Link href="/editor/ingestion" className={linkClass}>
+                Feed ingestion
+              </Link>
+            </li>
+          )}
         </ul>
       </nav>
       <div className="flex flex-wrap items-center gap-4">

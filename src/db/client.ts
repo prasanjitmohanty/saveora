@@ -3,6 +3,9 @@ import { Pool } from "pg";
 
 export type Database = NodePgDatabase;
 
+/** The database or an open transaction, for functions that must join a caller's transaction. */
+export type DbExecutor = Database | Parameters<Parameters<Database["transaction"]>[0]>[0];
+
 type DbState = { pool: Pool; db: Database };
 
 // Kept on globalThis so Next.js hot reloads reuse one pool per process.

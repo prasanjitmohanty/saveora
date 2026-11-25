@@ -5,6 +5,7 @@ import { cache } from "react";
 import { getOfferForEditing, listAuditHistory, productDisplayName, publicationStateLabels } from "@/modules/catalog";
 import { AuditHistory } from "../../_components/audit-history";
 import { ConsoleHeader } from "../../_components/console-header";
+import { DateTime } from "../../_components/date-time";
 import { linkClass } from "../../_components/fields";
 import { ConfirmMatchForm, FlagMatchForm, PublicationControl } from "../../_components/offer-controls";
 import { OfferForm } from "../../_components/offer-form";
@@ -111,9 +112,34 @@ export default async function EditOfferPage({ params }: Props) {
         <h2 id="offer-details-heading" className="text-xl font-semibold">
           Offer details
         </h2>
-        <p className="mt-1 mb-4 text-sm text-slate-700">
-          Source system: {offer.source}. Saving records that you checked the offer now.
-        </p>
+        {offer.origin === "feed" ? (
+          <div className="mt-1 mb-4 space-y-2 text-sm text-slate-700">
+            <p>
+              Imported from Feed Source <code>{offer.source}</code>
+              {offer.sourceFetchedAt && (
+                <>
+                  , last confirmed by feed data fetched <DateTime value={offer.sourceFetchedAt} />
+                </>
+              )}
+              . The next Import Run replaces these values with the feed’s; it won’t republish an offer you
+              unpublish.
+            </p>
+            {offer.publicationHoldReasons.length > 0 && (
+              <>
+                <p className="font-semibold text-slate-900">The last Import Run couldn’t publish this offer:</p>
+                <ul className="list-disc pl-5">
+                  {offer.publicationHoldReasons.map((reason) => (
+                    <li key={reason}>{reason}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        ) : (
+          <p className="mt-1 mb-4 text-sm text-slate-700">
+            Manual Offer (source system: {offer.source}). Saving records that you checked the offer now.
+          </p>
+        )}
         <OfferForm
           action={updateOfferAction.bind(null, offer.id)}
           options={options}

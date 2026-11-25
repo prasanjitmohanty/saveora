@@ -3,7 +3,7 @@
 // together with its append-only audit entry.
 import { randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, ne, sql } from "drizzle-orm";
-import { getDb, type Database } from "@/db/client";
+import { getDb, type Database, type DbExecutor } from "@/db/client";
 import { isCalendarDate, londonDate, londonLocalToInstant } from "@/lib/london-time";
 import { parsePounds } from "@/lib/money";
 import { penceToPounds, toLondonLocalInput } from "./presentation";
@@ -18,6 +18,7 @@ import {
   stockStatuses,
   type AuditEntityType,
   type DeliveryRegion,
+  type OfferOrigin,
   type PublicationState,
   type StockStatus,
 } from "./schema";
@@ -28,7 +29,7 @@ export type Actor = { id: string; name: string };
 /** Validation messages keyed by form field name, in form order. */
 export type FieldErrors = Record<string, string>;
 
-type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+export type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type Changes = Record<string, { before: unknown; after: unknown }>;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -52,7 +53,7 @@ function diff(before: Record<string, unknown>, after: Record<string, unknown>): 
 }
 
 async function recordAudit(
-  tx: Transaction,
+  tx: DbExecutor,
   actor: Actor,
   entityType: AuditEntityType,
   entityId: string,
@@ -62,6 +63,17 @@ async function recordAudit(
   await tx
     .insert(auditEntries)
     .values({ actorId: actor.id, actorName: actor.name, entityType, entityId, action, changes });
+}
+
+/**
+ * Appends an audit entry. Pass the transaction that makes the audited change
+ * so the change and its entry are written together.
+ */
+export async function recordAuditEntry(
+  tx: DbExecutor,
+  entry: { actor: Actor; entityType: AuditEntityType; entityId: string; action: string; changes: Changes },
+): Promise<void> {
+  await recordAudit(tx, entry.actor, entry.entityType, entry.entityId, entry.action, entry.changes);
 }
 
 function ordered(errors: FieldErrors, order: readonly string[]): FieldErrors {
@@ -248,7 +260,10 @@ function slugify(text: string): string {
     .replace(/-+$/, "");
 }
 
-async function uniqueProductSlug(tx: Transaction, values: ProductValues): Promise<string> {
+export async function uniqueProductSlug(
+  tx: Transaction,
+  values: Pick<ProductValues, "brand" | "name" | "variantAttributes">,
+): Promise<string> {
   const base = slugify([values.brand, values.name, ...Object.values(values.variantAttributes)].join(" ")) || "product";
   const taken = new Set(
     (
@@ -495,7 +510,7 @@ function tooLong(value: string, max: number, label: string): string | undefined 
  * an expiry or recheck date that hasn't passed, and — for any comparison
  * ("was") price — its source, observation time and the promotion terms.
  */
-async function validateOfferDraft(
+export async function validateOfferDraft(
   draft: OfferDraft,
   now: Date = new Date(),
 ): Promise<{ values: OfferValues; errors?: undefined } | { errors: FieldErrors }> {
@@ -656,6 +671,7 @@ export async function createManualOffer(productId: string, draft: OfferDraft, ac
       .values({
         ...offerColumns(values),
         productId,
+        origin: "editor",
         source: MANUAL_SOURCE,
         externalId: randomUUID(),
         currency: "GBP",
@@ -680,16 +696,21 @@ export type OfferForEditing = {
   id: string;
   product: { id: string; slug: string; brand: string; name: string };
   retailerName: string;
+  origin: OfferOrigin;
   source: string;
   lastCheckedAt: Date;
   publicationState: PublicationState;
   needsMatchReview: boolean;
   matchReviewNote: string | null;
+  /** Why the latest import couldn't publish this offer (imported offers only). */
+  publicationHoldReasons: string[];
+  /** When the Feed Source data that last confirmed an imported offer was fetched. */
+  sourceFetchedAt: Date | null;
   /** Current values in form shape. */
   draft: OfferDraft;
 };
 
-type StoredOffer = typeof retailerOffers.$inferSelect & { retailerSlug: string; retailerName: string };
+export type StoredOffer = typeof retailerOffers.$inferSelect & { retailerSlug: string; retailerName: string };
 
 async function loadOffer(offerId: string): Promise<StoredOffer | null> {
   if (!UUID_PATTERN.test(offerId)) return null;
@@ -701,7 +722,7 @@ async function loadOffer(offerId: string): Promise<StoredOffer | null> {
   return row ? { ...row.offer, retailerSlug: row.retailerSlug, retailerName: row.retailerName } : null;
 }
 
-function storedOfferDraft(offer: StoredOffer): OfferDraft {
+export function storedOfferDraft(offer: StoredOffer): OfferDraft {
   return {
     retailerSlug: offer.retailerSlug,
     price: penceToPounds(offer.priceMinor),
@@ -729,11 +750,14 @@ export async function getOfferForEditing(offerId: string): Promise<OfferForEditi
     id: offer.id,
     product: product!,
     retailerName: offer.retailerName,
+    origin: offer.origin,
     source: offer.source,
     lastCheckedAt: offer.lastCheckedAt,
     publicationState: offer.publicationState,
     needsMatchReview: offer.needsMatchReview,
     matchReviewNote: offer.matchReviewNote,
+    publicationHoldReasons: offer.publicationHoldReasons,
+    sourceFetchedAt: offer.sourceFetchedAt,
     draft: storedOfferDraft(offer),
   };
 }
@@ -762,13 +786,19 @@ export async function updateRetailerOffer(offerId: string, draft: OfferDraft, ac
 
 export type PublicationResult = { ok: true } | { ok: false; errors: FieldErrors };
 
+/**
+ * An editor's publication decision. Unpublishing is remembered so feed
+ * imports never republish the offer; publishing again clears it.
+ */
 async function changePublicationState(offer: StoredOffer, state: PublicationState, actor: Actor): Promise<void> {
-  if (offer.publicationState === state) return;
+  const editorUnpublished = state === "unpublished";
+  if (offer.publicationState === state && offer.editorUnpublished === editorUnpublished) return;
   await getDb().transaction(async (tx) => {
     await tx
       .update(retailerOffers)
-      .set({ publicationState: state, updatedAt: sql`now()` })
+      .set({ publicationState: state, editorUnpublished, publicationHoldReasons: [], updatedAt: sql`now()` })
       .where(eq(retailerOffers.id, offer.id));
+    if (offer.publicationState === state) return;
     await recordAudit(tx, actor, "retailer_offer", offer.id, state, {
       publicationState: { before: offer.publicationState, after: state },
     });

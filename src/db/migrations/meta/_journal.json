@@ -36,6 +36,20 @@
       "when": 1795626489572,
       "tag": "0004_audit_entries_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795627780227,
+      "tag": "0005_feed_ingestion",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795627780627,
+      "tag": "0006_backfill_offer_origin",
+      "breakpoints": true
     }
   ]
 }

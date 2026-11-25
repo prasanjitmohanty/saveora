@@ -34,6 +34,7 @@ export {
   listRetailers,
   offerFieldOrder,
   publishOffer,
+  recordAuditEntry,
   unpublishOffer,
   updateProduct,
   updateRetailerOffer,
@@ -54,6 +55,16 @@ export {
   type SaveProductResult,
 } from "./editorial";
 export {
+  applyImportedOffer,
+  listHeldImportedOffers,
+  markMissingImportedOffers,
+  summariseImportedOffers,
+  type HeldImportedOffer,
+  type ImportedOffer,
+  type ImportedOfferSummary,
+  type ImportOutcome,
+} from "./imports";
+export {
   auditActionLabels,
   auditFieldLabels,
   deliveryRegionLabels,
@@ -61,4 +72,5 @@ export {
   publicationStateLabels,
   stockStatusLabels,
 } from "./presentation";
-export { deliveryRegions, publicationStates, stockStatuses } from "./schema";
+export { checkRetailerUrl, normaliseGtin, type ProductIdentity } from "./rules";
+export { deliveryRegions, publicationStates, stockStatuses, type AuditEntityType, type OfferOrigin } from "./schema";

@@ -1,0 +1,28 @@
+{
+  "sources": [
+    {
+      "key": "pilot-fixture-feed",
+      "name": "Pilot fixture feed",
+      "enabled": true,
+      "adapter": { "type": "fixture-file", "path": "src/modules/ingestion/feeds/pilot-feed.json" },
+      "mode": "full",
+      "retailers": { "1001": "northgate-electricals", "1002": "harbour-home", "1003": "kestrel-tech" },
+      "categories": {
+        "Electronics > Audio": "technology",
+        "Electronics > TV & Home Cinema": "tvs",
+        "Home > Kitchen Appliances": "home-appliances"
+      }
+    },
+    { "key": "e2e-import", "name": "E2E import feed", "enabled": true, "adapter": { "type": "fixture-file", "path": "e2e/.feeds/e2e-import.json" }, "mode": "full", "retailers": { "2001": "northgate-electricals", "2002": "harbour-home" }, "categories": { "Outdoor > Jackets": "clothing", "Audio": "technology" } },
+    { "key": "e2e-reimport", "name": "E2E re-import feed", "enabled": true, "adapter": { "type": "fixture-file", "path": "e2e/.feeds/e2e-reimport.json" }, "mode": "full", "retailers": { "2001": "northgate-electricals", "2002": "harbour-home" }, "categories": { "Outdoor > Jackets": "clothing", "Audio": "technology" } },
+    { "key": "e2e-changes", "name": "E2E changing feed", "enabled": true, "adapter": { "type": "fixture-file", "path": "e2e/.feeds/e2e-changes.json" }, "mode": "full", "retailers": { "2001": "northgate-electricals", "2002": "harbour-home" }, "categories": { "Outdoor > Jackets": "clothing", "Audio": "technology" } },
+    { "key": "e2e-malformed", "name": "E2E malformed feed", "enabled": true, "adapter": { "type": "fixture-file", "path": "e2e/.feeds/e2e-malformed.json" }, "mode": "full", "retailers": { "2001": "northgate-electricals", "2002": "harbour-home" }, "categories": { "Outdoor > Jackets": "clothing", "Audio": "technology" } },
+    { "key": "e2e-feed-failure", "name": "E2E failing feed", "enabled": true, "adapter": { "type": "fixture-file", "path": "e2e/.feeds/e2e-feed-failure.json" }, "mode": "full", "retailers": { "2001": "northgate-electricals", "2002": "harbour-home" }, "categories": { "Outdoor > Jackets": "clothing", "Audio": "technology" } },
+    { "key": "e2e-pause", "name": "E2E pausable feed", "enabled": true, "adapter": { "type": "fixture-file", "path": "e2e/.feeds/e2e-pause.json" }, "mode": "full", "retailers": { "2001": "northgate-electricals", "2002": "harbour-home" }, "categories": { "Outdoor > Jackets": "clothing", "Audio": "technology" } },
+    { "key": "e2e-matching", "name": "E2E matching feed", "enabled": true, "adapter": { "type": "fixture-file", "path": "e2e/.feeds/e2e-matching.json" }, "mode": "full", "retailers": { "2001": "northgate-electricals", "2002": "harbour-home" }, "categories": { "Outdoor > Jackets": "clothing", "Audio": "technology" } },
+    { "key": "e2e-held", "name": "E2E held offers feed", "enabled": true, "adapter": { "type": "fixture-file", "path": "e2e/.feeds/e2e-held.json" }, "mode": "full", "retailers": { "2001": "northgate-electricals", "2002": "harbour-home" }, "categories": { "Outdoor > Jackets": "clothing", "Audio": "technology" } },
+    { "key": "e2e-console", "name": "E2E console feed", "enabled": true, "adapter": { "type": "fixture-file", "path": "e2e/.feeds/e2e-console.json" }, "mode": "full", "retailers": { "2001": "northgate-electricals", "2002": "harbour-home" }, "categories": { "Outdoor > Jackets": "clothing", "Audio": "technology" } },
+    { "key": "e2e-nojs", "name": "E2E no-JavaScript feed", "enabled": true, "adapter": { "type": "fixture-file", "path": "e2e/.feeds/e2e-nojs.json" }, "mode": "full", "retailers": { "2001": "northgate-electricals" }, "categories": {} },
+    { "key": "e2e-disabled", "name": "E2E disabled feed", "enabled": false, "adapter": { "type": "fixture-file", "path": "e2e/.feeds/e2e-disabled.json" }, "mode": "full", "retailers": { "2001": "northgate-electricals" }, "categories": {} }
+  ]
+}

@@ -4,7 +4,6 @@
 // touching data, whatever page rendered the form.
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import type { Editor } from "@/modules/access";
 import {
   confirmOfferMatch,
   createManualOffer,
@@ -14,17 +13,13 @@ import {
   unpublishOffer,
   updateProduct,
   updateRetailerOffer,
-  type Actor,
   type OfferDraft,
   type ProductDraft,
   type ProductReference,
 } from "@/modules/catalog";
+import { actorFor } from "./_lib/actor";
 import { failed, stringValue, succeeded, type FormState } from "./_lib/form-state";
 import { requireEditor } from "./_lib/require-editor";
-
-function actorFor(editor: Editor): Actor {
-  return { id: editor.id, name: `${editor.name} (${editor.email})` };
-}
 
 function productDraft(formData: FormData): ProductDraft {
   return {

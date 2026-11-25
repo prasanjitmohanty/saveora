@@ -1,0 +1,90 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { uniqueGtin } from "./console";
+
+/** One record in a `saveora-fixture-feed/v1` feed (see src/modules/ingestion/fixture-feed.ts). */
+export type FeedRecord = {
+  id: string;
+  advertiser_id: string;
+  title: string;
+  brand: string;
+  gtin?: string | null;
+  mpn?: string | null;
+  link?: string | null;
+  tracking_link?: string | null;
+  colour?: string | null;
+  size?: string | null;
+  condition?: string | null;
+  category?: string | null;
+  price?: string | number | null;
+  was_price?: string | null;
+  currency?: string | null;
+  availability?: string | null;
+  delivery_regions?: string[] | string | null;
+  delivery_cost?: string | null;
+  promotion?: string | null;
+  expires_at?: string | null;
+  last_updated?: string | null;
+};
+
+/**
+ * A valid, unique record from Northgate Electricals (advertiser 2001 in
+ * e2e/fixtures/ingestion-sources.json), so parallel tests never collide.
+ */
+export function feedRecord(overrides: Partial<FeedRecord> = {}): FeedRecord {
+  const suffix = randomUUID().slice(0, 8);
+  return {
+    id: `NG-${suffix}`,
+    advertiser_id: "2001",
+    title: `Ridge Insulated Jacket ${suffix}`,
+    brand: "Fjell",
+    gtin: uniqueGtin(),
+    mpn: `RIJ-${suffix}`,
+    link: `https://www.northgate-electricals.example/p/ridge-jacket-${suffix}`,
+    tracking_link: `https://track.fixture-network.example/c?id=NG-${suffix}`,
+    colour: "Slate",
+    condition: "new",
+    category: "Outdoor > Jackets",
+    price: "89.50",
+    currency: "GBP",
+    availability: "in_stock",
+    delivery_regions: ["england", "wales"],
+    ...overrides,
+  };
+}
+
+/** The same Product offered by Harbour Home (advertiser 2002). */
+export function harbourHomeRecord(product: FeedRecord, overrides: Partial<FeedRecord> = {}): FeedRecord {
+  const suffix = randomUUID().slice(0, 8);
+  return {
+    ...product,
+    id: `HH-${suffix}`,
+    advertiser_id: "2002",
+    link: `https://harbourhome.example/products/${suffix}`,
+    tracking_link: `https://track.fixture-network.example/c?id=HH-${suffix}`,
+    ...overrides,
+  };
+}
+
+function feedPath(sourceKey: string): string {
+  return path.join(process.cwd(), "e2e/.feeds", `${sourceKey}.json`);
+}
+
+/** Writes the feed file a fixture Feed Source in e2e/fixtures/ingestion-sources.json reads. */
+export async function writeFeed(sourceKey: string, records: unknown[]): Promise<void> {
+  await writeRawFeed(
+    sourceKey,
+    JSON.stringify({ format: "saveora-fixture-feed/v1", network: "fixture", feed_id: sourceKey, records }, null, 2),
+  );
+}
+
+export async function writeRawFeed(sourceKey: string, content: string): Promise<void> {
+  await mkdir(path.dirname(feedPath(sourceKey)), { recursive: true });
+  await writeFile(feedPath(sourceKey), content);
+}
+
+/** The name a Product created from a record is listed under on the home page. */
+export function listedName(record: FeedRecord): RegExp {
+  return new RegExp(`^${record.brand} ${record.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( –|$)`);
+}

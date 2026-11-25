@@ -67,3 +67,15 @@ Whether a **Retailer Offer** is a draft, published (shown to shoppers), or unpub
 
 **Audit Trail**:
 The append-only record of which **Editor** changed a **Product** or **Retailer Offer**, what changed, and when.
+
+**Feed Source**:
+A registered supply of **Retailer Offers** from an affiliate network's product feed (or a fixture standing in for one), with its own mappings to retailers and **Categories**. Its offers are imported, not entered by an **Editor**.
+_Avoid_: Feed, integration, connector
+
+**Import Run**:
+One attempt to bring a **Feed Source**'s current data into the catalog, recording which **Retailer Offers** it created, updated or left unchanged, and which source records it rejected and why.
+_Avoid_: Sync, job, batch
+
+**Operator**:
+A staff member authorised to inspect **Import Runs** and pause or resume **Feed Sources**, without editing **Products** or **Retailer Offers**.
+_Avoid_: Admin

@@ -3,10 +3,11 @@ import { closeDb, getDb } from "@/db/client";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { sql } from "drizzle-orm";
 import { seedCatalog } from "@/modules/catalog/fixtures";
+import { seedFeedSources } from "@/modules/ingestion/fixtures";
 
 /**
  * Recreates the isolated test database from migrations and loads the
- * deterministic catalog fixtures. Refuses to touch anything but a `*_test` database.
+ * deterministic catalog fixtures and the pilot fixture feed. Refuses to touch anything but a `*_test` database.
  */
 export async function resetTestDatabase() {
   const url = new URL(process.env.DATABASE_URL ?? "");
@@ -20,5 +21,9 @@ export async function resetTestDatabase() {
   await db.execute(sql`create schema public`);
   await migrate(db, { migrationsFolder: path.join(process.cwd(), "src/db/migrations") });
   await seedCatalog();
+  const pilot = await seedFeedSources();
+  if (pilot.status !== "succeeded") {
+    throw new Error(`Importing the pilot fixture feed failed: ${JSON.stringify(pilot)}`);
+  }
   await closeDb();
 }

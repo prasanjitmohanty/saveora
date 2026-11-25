@@ -30,6 +30,8 @@ export const auditActionLabels: Record<string, string> = {
   unpublished: "Unpublished",
   match_flagged: "Match flagged for review",
   match_confirmed: "Match confirmed",
+  paused: "Feed Source paused",
+  resumed: "Feed Source resumed",
 };
 
 /** Labels for audited fields, in display order. */
@@ -55,6 +57,7 @@ export const auditFieldLabels: Record<string, string> = {
   publicationState: "Publication state",
   needsMatchReview: "Product match",
   matchReviewNote: "Match review note",
+  paused: "Import Runs",
 };
 
 const observedAtFormat = new Intl.DateTimeFormat("en-GB", {
@@ -80,6 +83,8 @@ export function formatAuditValue(field: string, value: unknown): string {
     }
     case "needsMatchReview":
       return value ? "Needs review" : "Confirmed";
+    case "paused":
+      return value ? "Paused" : "Active";
     case "comparisonPriceObservedAt":
       return observedAtFormat.format(new Date(String(value)));
     case "variantAttributes":

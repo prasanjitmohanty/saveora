@@ -1,0 +1,24 @@
+{
+  "sources": [
+    {
+      "key": "pilot-fixture-feed",
+      "name": "Pilot fixture feed",
+      "enabled": true,
+      "adapter": {
+        "type": "fixture-file",
+        "path": "src/modules/ingestion/feeds/pilot-feed.json"
+      },
+      "mode": "full",
+      "retailers": {
+        "1001": "northgate-electricals",
+        "1002": "harbour-home",
+        "1003": "kestrel-tech"
+      },
+      "categories": {
+        "Electronics > Audio": "technology",
+        "Electronics > TV & Home Cinema": "tvs",
+        "Home > Kitchen Appliances": "home-appliances"
+      }
+    }
+  ]
+}

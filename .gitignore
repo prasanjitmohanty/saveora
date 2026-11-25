@@ -21,3 +21,6 @@ coverage/
 # misc
 .DS_Store
 *.log
+
+# feeds written by the e2e suite
+e2e/.feeds/

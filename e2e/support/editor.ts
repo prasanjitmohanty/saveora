@@ -43,9 +43,9 @@ export async function enrolAuthenticator(page: Page, editor: TestEditor) {
   await expect(page).toHaveURL(/\/editor$/);
 }
 
-/** Signs in a newly provisioned editor, enrolling MFA, and lands on the console home page. */
-export async function signInAsNewEditor(page: Page): Promise<TestEditor> {
-  const editor = await provisionTestEditor();
+/** Signs in a newly provisioned console account (an editor by default), enrolling MFA, on the console home page. */
+export async function signInAsNewEditor(page: Page, role: EditorRole = "editor"): Promise<TestEditor> {
+  const editor = await provisionTestEditor(role);
   await submitPassword(page, editor);
   await enrolAuthenticator(page, editor);
   return editor;

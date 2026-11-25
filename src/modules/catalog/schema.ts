@@ -26,6 +26,12 @@ export type PublicationState = (typeof publicationStates)[number];
 
 export const publicationStateEnum = pgEnum("publication_state", publicationStates);
 
+/** Whether a Retailer Offer was entered by an Editor (a Manual Offer) or imported from a Feed Source. */
+export const offerOrigins = ["editor", "feed"] as const;
+export type OfferOrigin = (typeof offerOrigins)[number];
+
+export const offerOriginEnum = pgEnum("offer_origin", offerOrigins);
+
 /** The UK nations a Retailer Offer can deliver to. */
 export const deliveryRegions = ["england", "scotland", "wales", "northern_ireland"] as const;
 export type DeliveryRegion = (typeof deliveryRegions)[number];
@@ -96,7 +102,8 @@ export const products = pgTable(
 /**
  * A Retailer Offer is one retailer's purchasable offer for a Product.
  * `source` + `externalId` identify the offer in the system that supplied it
- * (a feed, a fixture, …) so repeated imports update rather than duplicate.
+ * (a Feed Source key and its source record id, or "manual") so repeated
+ * imports update rather than duplicate.
  */
 export const retailerOffers = pgTable(
   "retailer_offers",
@@ -108,6 +115,7 @@ export const retailerOffers = pgTable(
     retailerId: uuid("retailer_id")
       .notNull()
       .references(() => retailers.id, { onDelete: "restrict" }),
+    origin: offerOriginEnum("origin").notNull().default("feed"),
     source: text("source").notNull(),
     externalId: text("external_id").notNull(),
     priceMinor: integer("price_minor").notNull(),
@@ -129,6 +137,20 @@ export const retailerOffers = pgTable(
     /** Set when an editor doubts that this offer is for exactly this Product. */
     needsMatchReview: boolean("needs_match_review").notNull().default(false),
     matchReviewNote: text("match_review_note"),
+    /** Set when an editor unpublishes the offer; imports never republish it. */
+    editorUnpublished: boolean("editor_unpublished").notNull().default(false),
+    /** Why an imported offer couldn't be published (empty when nothing holds it back). */
+    publicationHoldReasons: text("publication_hold_reasons").array().notNull().default(sql`'{}'::text[]`),
+    /** Network tracking link for an imported offer (the Affiliate Link target). */
+    affiliateUrl: text("affiliate_url"),
+    deliveryCostMinor: integer("delivery_cost_minor"),
+    /** The normalized source record an imported offer was last built from, with its provenance. */
+    sourceRecord: jsonb("source_record").$type<Record<string, unknown>>(),
+    sourceContentHash: text("source_content_hash"),
+    /** When the Feed Source data was fetched that last confirmed this offer. */
+    sourceFetchedAt: timestamp("source_fetched_at", { withTimezone: true }),
+    /** First fetch time at which a full feed no longer contained this offer. */
+    sourceMissingSince: timestamp("source_missing_since", { withTimezone: true }),
     ...timestamps,
   },
   (table) => [
@@ -137,6 +159,10 @@ export const retailerOffers = pgTable(
     index("retailer_offers_retailer_id_idx").on(table.retailerId),
     check("retailer_offers_price_minor_non_negative", sql`${table.priceMinor} >= 0`),
     check("retailer_offers_currency_gbp", sql`${table.currency} = 'GBP'`),
+    check(
+      "retailer_offers_delivery_cost_non_negative",
+      sql`${table.deliveryCostMinor} is null or ${table.deliveryCostMinor} >= 0`,
+    ),
     check(
       "retailer_offers_comparison_price_evidenced",
       sql`${table.comparisonPriceMinor} is null or (${table.comparisonPriceMinor} >= 0 and ${table.comparisonPriceSource} is not null and ${table.comparisonPriceObservedAt} is not null)`,
@@ -148,11 +174,12 @@ export const retailerOffers = pgTable(
   ],
 );
 
-export const auditEntityTypes = ["product", "retailer_offer"] as const;
+export const auditEntityTypes = ["product", "retailer_offer", "ingestion_source"] as const;
 export type AuditEntityType = (typeof auditEntityTypes)[number];
 
 /**
- * Append-only record of editorial changes. A database trigger rejects UPDATE,
+ * Append-only record of editorial and operational changes (including pausing
+ * a Feed Source). A database trigger rejects UPDATE,
  * DELETE and TRUNCATE. The actor is snapshotted so entries outlive accounts.
  */
 export const auditEntries = pgTable(

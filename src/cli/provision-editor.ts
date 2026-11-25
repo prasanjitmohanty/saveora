@@ -1,5 +1,5 @@
 // Provisions an editor account (there is no public sign-up):
-//   npm run editor:provision -- --email ana@example.com --name "Ana Editor" [--role editor|none]
+//   npm run editor:provision -- --email ana@example.com --name "Ana Editor" [--role editor|operator|none]
 // The password is read from the EDITOR_PASSWORD environment variable, or
 // prompted for (without echo) so it never appears in shell history.
 import { createInterface } from "node:readline/promises";
@@ -37,7 +37,7 @@ const { values } = parseArgs({
 });
 
 if (!values.email || !values.name) {
-  console.error('Usage: npm run editor:provision -- --email <email> --name "<name>" [--role editor|none]');
+  console.error('Usage: npm run editor:provision -- --email <email> --name "<name>" [--role editor|operator|none]');
   process.exit(1);
 }
 const roleName = values.role ?? "editor";

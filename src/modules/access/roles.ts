@@ -1,12 +1,21 @@
 /** Console roles. Add a role here, then grant it the least permissions it needs. */
-export const editorRoles = ["editor"] as const;
+export const editorRoles = ["editor", "operator"] as const;
 export type EditorRole = (typeof editorRoles)[number];
 
-export const permissions = ["console:view", "catalog:edit", "offers:publish"] as const;
+export const permissions = [
+  "console:view",
+  "catalog:edit",
+  "offers:publish",
+  "ingestion:view",
+  "ingestion:operate",
+] as const;
 export type Permission = (typeof permissions)[number];
 
 const rolePermissions: Record<EditorRole, readonly Permission[]> = {
-  editor: ["console:view", "catalog:edit", "offers:publish"],
+  // Editors maintain the catalog and can see what imports did, but not operate them.
+  editor: ["console:view", "catalog:edit", "offers:publish", "ingestion:view"],
+  // Operators run the feed ingestion (pause and resume Feed Sources) and can't edit the catalog.
+  operator: ["console:view", "ingestion:view", "ingestion:operate"],
 };
 
 export function isEditorRole(value: unknown): value is EditorRole {
