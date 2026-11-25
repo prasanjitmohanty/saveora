@@ -129,6 +129,7 @@ function toImportedOffer(
   if (record.size) variantAttributes.Size = record.size;
   return {
     source: source.key,
+    importRunId: runId,
     externalId: record.recordId,
     retailerSlug,
     categorySlug: record.partnerCategory ? (source.categories[record.partnerCategory] ?? null) : null,
@@ -192,6 +193,7 @@ async function importFeed(
   feed: FetchedFeed,
   runId: string,
   counts: ImportRunCounts,
+  now: Date,
 ): Promise<void> {
   const db = getDb();
   const reject = async (position: number, recordId: string | null, reasons: string[]) => {
@@ -225,7 +227,7 @@ async function importFeed(
     }
     let outcome;
     try {
-      outcome = await applyImportedOffer(toImportedOffer(source, feed, runId, record, retailerSlug));
+      outcome = await applyImportedOffer(toImportedOffer(source, feed, runId, record, retailerSlug), now);
     } catch (error) {
       console.error(`Import of ${source.key} record ${record.recordId} failed`, error);
       await reject(entry.position, record.recordId, ["The record could not be saved; it will be retried next run"]);
@@ -245,12 +247,21 @@ async function importFeed(
   }
 }
 
+export type RunOptions = {
+  /**
+   * Test seam (an injected clock): treat the feed as fetched at `now`, which
+   * becomes the time of its Price Observations and the "today" of the
+   * publication rules. Run bookkeeping keeps the real time. Defaults to now.
+   */
+  now?: Date;
+};
+
 /**
  * Runs one Import Run for a configured Feed Source. Skips sources that are
  * disabled in configuration, paused by an operator, or already running.
  * Throws `UnknownFeedSourceError` for a key that isn't configured.
  */
-export async function runFeedSource(key: string): Promise<ImportRunResult> {
+export async function runFeedSource(key: string, options: RunOptions = {}): Promise<ImportRunResult> {
   const source = await requireDefinition(key);
   if (!source.enabled) return { status: "skipped", reason: "disabled" };
   const state = await ensureSourceState(key);
@@ -270,6 +281,7 @@ export async function runFeedSource(key: string): Promise<ImportRunResult> {
   let feed: FetchedFeed;
   try {
     feed = await adapterFor(source).fetch();
+    if (options.now) feed = { ...feed, fetchedAt: options.now };
   } catch (error) {
     const failureReason = error instanceof FeedError ? error.message : "The feed could not be fetched";
     if (!(error instanceof FeedError)) console.error(`Fetching ${key} failed`, error);
@@ -278,7 +290,7 @@ export async function runFeedSource(key: string): Promise<ImportRunResult> {
   }
 
   try {
-    await importFeed(source, feed, runId, counts);
+    await importFeed(source, feed, runId, counts, options.now ?? new Date());
   } catch (error) {
     console.error(`Import Run ${runId} of ${key} failed`, error);
     const failureReason = "The run stopped unexpectedly; records already imported are kept and the next run retries";

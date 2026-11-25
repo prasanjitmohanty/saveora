@@ -1,5 +1,6 @@
 import { formatMoney } from "@/lib/money";
-import { instantToLondonLocal } from "@/lib/london-time";
+import { instantToLondonLocal, londonDate } from "@/lib/london-time";
+import type { ComparisonEvidence } from "./deals";
 import type { DeliveryRegion, PublicationState, StockStatus } from "./schema";
 
 export const stockStatusLabels: Record<StockStatus, string> = {
@@ -30,6 +31,7 @@ export const auditActionLabels: Record<string, string> = {
   unpublished: "Unpublished",
   match_flagged: "Match flagged for review",
   match_confirmed: "Match confirmed",
+  checked: "Checked, no changes",
   paused: "Feed Source paused",
   resumed: "Feed Source resumed",
 };
@@ -105,4 +107,25 @@ export function penceToPounds(pence: number): string {
 
 export function toLondonLocalInput(value: Date | null): string {
   return value ? instantToLondonLocal(value) : "";
+}
+
+const evidenceDateFormat = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "Europe/London",
+});
+
+/**
+ * A shopper-facing summary of the evidence for a comparison price, e.g.
+ * "Price observed at £100.00 from 1–28 Oct 2026".
+ */
+export function describeComparisonEvidence(evidence: ComparisonEvidence): string {
+  const price = formatMoney(evidence.price);
+  if (evidence.kind === "editor") {
+    return `Retailer price of ${price} evidenced on ${evidenceDateFormat.format(evidence.observedAt)} (source: ${evidence.source})`;
+  }
+  return londonDate(evidence.from) === londonDate(evidence.to)
+    ? `Price observed at ${price} on ${evidenceDateFormat.format(evidence.to)}`
+    : `Price observed at ${price} from ${evidenceDateFormat.formatRange(evidence.from, evidence.to)}`;
 }

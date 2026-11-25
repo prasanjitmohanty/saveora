@@ -1,0 +1,11 @@
+{
+  "format": "saveora-deal-rules/v1",
+  "status": "provisional",
+  "note": "PROVISIONAL: uncalibrated values for local development and the automated tests only. Never deploy these; production uses config/deal-rules.json.",
+  "rules": {
+    "technology": { "minSavingPercent": 10, "minSavingPence": 1000, "lookbackDays": 90, "minEstablishedDays": 14 },
+    "tvs": { "minSavingPercent": 8, "minSavingPence": 5000, "lookbackDays": 90, "minEstablishedDays": 14 },
+    "home-and-garden": { "minSavingPercent": 10, "minSavingPence": 500, "lookbackDays": 90, "minEstablishedDays": 14 },
+    "fashion": { "minSavingPercent": 15, "minSavingPence": 500, "lookbackDays": 90, "minEstablishedDays": 14 }
+  }
+}

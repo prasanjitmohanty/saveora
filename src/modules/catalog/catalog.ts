@@ -1,7 +1,8 @@
-import { and, asc, eq, gte, isNull, or, sql } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { londonDate } from "@/lib/london-time";
 import { assertValidMoney, type Money } from "@/lib/money";
+import type { OfferPricing } from "./deals";
+import { assessOffers, selectShopperVisibleOffers } from "./pricing";
 import {
   categories,
   products,
@@ -62,6 +63,8 @@ export type RetailerOfferView = {
   price: Money;
   stockStatus: StockStatus;
   lastCheckedAt: Date;
+  /** Freshness of the current price, its verified saving and whether it is a Deal. */
+  pricing: OfferPricing;
 };
 
 export type ProductPage = {
@@ -162,8 +165,8 @@ export async function listProducts(): Promise<ProductSummary[]> {
     .orderBy(asc(products.brand), asc(products.name), asc(products.slug));
 }
 
-/** The public Product page data, or null when no Product has the slug. */
-export async function getProductPage(slug: string): Promise<ProductPage | null> {
+/** The public Product page data at `now`, or null when no Product has the slug. */
+export async function getProductPage(slug: string, now: Date = new Date()): Promise<ProductPage | null> {
   const db = getDb();
   const [product] = await db
     .select({
@@ -180,26 +183,8 @@ export async function getProductPage(slug: string): Promise<ProductPage | null> 
   if (!product) return null;
   const { id: productId, ...details } = product;
 
-  const offerRows = await db
-    .select({
-      id: retailerOffers.id,
-      retailerSlug: retailers.slug,
-      retailerName: retailers.name,
-      priceMinor: retailerOffers.priceMinor,
-      currency: retailerOffers.currency,
-      stockStatus: retailerOffers.stockStatus,
-      lastCheckedAt: retailerOffers.lastCheckedAt,
-    })
-    .from(retailerOffers)
-    .innerJoin(retailers, eq(retailers.id, retailerOffers.retailerId))
-    .where(
-      and(
-        eq(retailerOffers.productId, productId),
-        eq(retailerOffers.publicationState, "published"),
-        or(isNull(retailerOffers.expiresOn), gte(retailerOffers.expiresOn, londonDate())),
-      ),
-    )
-    .orderBy(asc(retailerOffers.priceMinor), asc(retailers.name));
+  const offerRows = await selectShopperVisibleOffers(eq(retailerOffers.productId, productId)).orderBy(asc(retailerOffers.priceMinor), asc(retailers.name));
+  const pricing = await assessOffers(offerRows, now);
 
   return {
     product: details,
@@ -209,6 +194,7 @@ export async function getProductPage(slug: string): Promise<ProductPage | null> 
       price: { amountMinor: row.priceMinor, currency: row.currency as Money["currency"] },
       stockStatus: row.stockStatus,
       lastCheckedAt: row.lastCheckedAt,
+      pricing: pricing.get(row.id)!,
     })),
   };
 }

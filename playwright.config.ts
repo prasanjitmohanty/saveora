@@ -7,12 +7,14 @@ const TEST_DATABASE_URL =
 
 // The test runner (global setup and specs that persist data through module
 // interfaces) and the app under test share the isolated test database, auth
-// configuration and Feed Source configuration (fixture feeds written by the
-// specs under e2e/.feeds/). The secret is a fixed test-only value, never a real one.
+// configuration, Feed Source configuration (fixture feeds written by the
+// specs under e2e/.feeds/) and Deal Rules. The secret is a fixed test-only value, never a real one.
 const sharedEnv = {
   BETTER_AUTH_URL: BASE_URL,
   BETTER_AUTH_SECRET: "e2e-test-only-secret-7Qm4Zr8Vx2Lp9Kd3Nh6Tw1Bc5Fj0GsYe",
   INGESTION_SOURCES_FILE: "e2e/fixtures/ingestion-sources.json",
+  // PROVISIONAL Deal Rules for tests only; deployments use the owner-approved config/deal-rules.json.
+  DEAL_RULES_FILE: "config/deal-rules.provisional.json",
 };
 process.env.DATABASE_URL = TEST_DATABASE_URL;
 Object.assign(process.env, sharedEnv);

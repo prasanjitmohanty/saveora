@@ -23,6 +23,7 @@ export {
   type ImportRunDetails,
   type ImportRunResult,
   type ImportRunSummary,
+  type RunOptions,
 } from "./ingestion";
 export { adapterTypeLabels, feedModeLabels, feedSourceStatus, importRunStatusLabels } from "./presentation";
 export { importRunStatuses, type ImportRunStatus } from "./schema";

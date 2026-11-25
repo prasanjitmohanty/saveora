@@ -134,6 +134,8 @@ export const retailerOffers = pgTable(
     comparisonPriceMinor: integer("comparison_price_minor"),
     comparisonPriceSource: text("comparison_price_source"),
     comparisonPriceObservedAt: timestamp("comparison_price_observed_at", { withTimezone: true }),
+    /** Who supplied the comparison price: only an Editor's can be evidence for a saving (a feed's never is). */
+    comparisonPriceOrigin: offerOriginEnum("comparison_price_origin"),
     /** Set when an editor doubts that this offer is for exactly this Product. */
     needsMatchReview: boolean("needs_match_review").notNull().default(false),
     matchReviewNote: text("match_review_note"),
@@ -165,7 +167,7 @@ export const retailerOffers = pgTable(
     ),
     check(
       "retailer_offers_comparison_price_evidenced",
-      sql`${table.comparisonPriceMinor} is null or (${table.comparisonPriceMinor} >= 0 and ${table.comparisonPriceSource} is not null and ${table.comparisonPriceObservedAt} is not null)`,
+      sql`${table.comparisonPriceMinor} is null or (${table.comparisonPriceMinor} >= 0 and ${table.comparisonPriceSource} is not null and ${table.comparisonPriceObservedAt} is not null and ${table.comparisonPriceOrigin} is not null)`,
     ),
     check(
       "retailer_offers_published_not_under_review",
@@ -199,4 +201,57 @@ export const auditEntries = pgTable(
       .default(sql`'{}'::jsonb`),
   },
   (table) => [index("audit_entries_entity_idx").on(table.entityType, table.entityId, table.occurredAt)],
+);
+
+/** Who observed a price: an Import Run of a Feed Source, or an Editor saving the offer. */
+export const priceObservationSources = ["feed", "editor"] as const;
+export type PriceObservationSource = (typeof priceObservationSources)[number];
+
+export const priceObservationSourceEnum = pgEnum("price_observation_source", priceObservationSources);
+
+/**
+ * Price Observations of Retailer Offers. Consecutive feed observations of the
+ * same price by the same Feed Source, no more than 24 hours apart, are
+ * coalesced into one row (first and last observation, with the Import Run of
+ * each); every Editor observation is its own row referencing its audit entry.
+ * Database triggers only allow a row's latest observation to move forward and
+ * reject deleting rows observed within the last 12 months.
+ */
+export const priceObservations = pgTable(
+  "price_observations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    offerId: uuid("offer_id")
+      .notNull()
+      .references(() => retailerOffers.id, { onDelete: "restrict" }),
+    priceMinor: integer("price_minor").notNull(),
+    currency: text("currency").notNull(),
+    firstObservedAt: timestamp("first_observed_at", { withTimezone: true }).notNull(),
+    lastObservedAt: timestamp("last_observed_at", { withTimezone: true }).notNull(),
+    observationCount: integer("observation_count").notNull().default(1),
+    source: priceObservationSourceEnum("source").notNull(),
+    /** Feed observations: the Feed Source key and the Import Runs (ingestion module) of the first and last observation. */
+    feedSourceKey: text("feed_source_key"),
+    firstImportRunId: uuid("first_import_run_id"),
+    lastImportRunId: uuid("last_import_run_id"),
+    /** Editor observations: the Editor and the audit entry of their save. */
+    editorId: text("editor_id"),
+    editorName: text("editor_name"),
+    auditEntryId: uuid("audit_entry_id").references(() => auditEntries.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("price_observations_offer_idx").on(table.offerId, table.lastObservedAt),
+    check("price_observations_price_non_negative", sql`${table.priceMinor} >= 0`),
+    check("price_observations_currency_gbp", sql`${table.currency} = 'GBP'`),
+    check(
+      "price_observations_period",
+      sql`${table.lastObservedAt} >= ${table.firstObservedAt} and ${table.observationCount} >= 1`,
+    ),
+    check(
+      "price_observations_provenance",
+      sql`(${table.source} = 'feed' and ${table.feedSourceKey} is not null and ${table.firstImportRunId} is not null and ${table.lastImportRunId} is not null)
+        or (${table.source} = 'editor' and ${table.editorId} is not null and ${table.editorName} is not null and ${table.auditEntryId} is not null and ${table.observationCount} = 1)`,
+    ),
+  ],
 );

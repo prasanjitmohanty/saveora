@@ -4,12 +4,14 @@ import { connection } from "next/server";
 import { cache } from "react";
 import { formatMoney } from "@/lib/money";
 import {
+  describeComparisonEvidence,
   getProductPage,
   productDisplayName,
   stockStatusLabels,
   variantAttributeEntries,
   variantSummary,
   type RetailerOfferView,
+  type VerifiedSaving,
 } from "@/modules/catalog";
 
 type Props = { params: Promise<{ slug: string }> };
@@ -77,6 +79,8 @@ export default async function ProductPage({ params }: Props) {
 }
 
 function OffersTable({ offers }: { offers: RetailerOfferView[] }) {
+  // Savings are only ever shown for Deals: other offers show their current price alone.
+  const showSavings = offers.some((offer) => offer.pricing.isDeal);
   return (
     <div className="mt-3 overflow-x-auto">
       <table className="w-full border-collapse text-left">
@@ -89,6 +93,11 @@ function OffersTable({ offers }: { offers: RetailerOfferView[] }) {
             <th scope="col" className="py-2 pr-4 text-right font-semibold">
               Price
             </th>
+            {showSavings && (
+              <th scope="col" className="py-2 pr-4 font-semibold">
+                Verified saving
+              </th>
+            )}
             <th scope="col" className="py-2 pr-4 font-semibold">
               Availability
             </th>
@@ -104,6 +113,18 @@ function OffersTable({ offers }: { offers: RetailerOfferView[] }) {
                 {offer.retailer.name}
               </th>
               <td className="py-3 pr-4 text-right text-lg font-semibold tabular-nums">{formatMoney(offer.price)}</td>
+              {showSavings && (
+                <td className="py-3 pr-4">
+                  {offer.pricing.isDeal && offer.pricing.verifiedSaving && offer.pricing.lastVerifiedAt ? (
+                    <DealDetails saving={offer.pricing.verifiedSaving} lastVerifiedAt={offer.pricing.lastVerifiedAt} />
+                  ) : (
+                    <>
+                      <span aria-hidden="true">–</span>
+                      <span className="sr-only">No verified saving</span>
+                    </>
+                  )}
+                </td>
+              )}
               <td className="py-3 pr-4">{stockStatusLabels[offer.stockStatus]}</td>
               <td className="py-3 text-slate-700">
                 <time dateTime={offer.lastCheckedAt.toISOString()}>{checkedAtFormat.format(offer.lastCheckedAt)}</time>
@@ -112,6 +133,27 @@ function OffersTable({ offers }: { offers: RetailerOfferView[] }) {
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+function DealDetails({ saving, lastVerifiedAt }: { saving: VerifiedSaving; lastVerifiedAt: Date }) {
+  return (
+    <div className="space-y-1 text-sm">
+      <p>
+        <span className="inline-block rounded border border-emerald-800 bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-900">
+          Deal
+        </span>
+      </p>
+      <p className="text-base font-semibold text-emerald-900">
+        Save {formatMoney(saving.amount)} ({saving.percent}%)
+      </p>
+      <p>Comparison price {formatMoney(saving.comparisonPrice)}</p>
+      <p className="text-slate-700">{describeComparisonEvidence(saving.evidence)}</p>
+      <p className="text-slate-700">
+        Current price verified{" "}
+        <time dateTime={lastVerifiedAt.toISOString()}>{checkedAtFormat.format(lastVerifiedAt)}</time>
+      </p>
     </div>
   );
 }

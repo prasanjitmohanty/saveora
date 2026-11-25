@@ -12,6 +12,7 @@ import {
   type OfferDraft,
   type Transaction,
 } from "./editorial";
+import { recordPriceObservation } from "./observations";
 import { penceToPounds, toLondonLocalInput } from "./presentation";
 import { assessProductMatch, type MatchAssessment, type MatchCandidate, type ProductIdentity } from "./rules";
 import {
@@ -31,6 +32,8 @@ const RECHECK_AFTER_MS = 24 * 60 * 60 * 1000;
 export type ImportedOffer = {
   /** Feed Source key, stored as the offer's `source`. */
   source: string;
+  /** The Import Run that observed this record, recorded with its Price Observation. */
+  importRunId: string;
   /** Stable source record id, stored as the offer's `externalId`. */
   externalId: string;
   retailerSlug: string;
@@ -39,7 +42,10 @@ export type ImportedOffer = {
   partnerCategory: string | null;
   product: ProductIdentity & { name: string };
   price: Money;
-  /** The source's "was" price; claimed as a comparison price only with promotion terms. */
+  /**
+   * The source's "was" price; stored as the offer's comparison price only with
+   * promotion terms, and never evidence for a savings claim on its own.
+   */
   wasPrice: Money | null;
   /** Provenance recorded with a comparison price, e.g. "Pilot fixture feed (network fixture, feed pilot)". */
   comparisonPriceSource: string;
@@ -249,6 +255,7 @@ async function applyInTransaction(tx: Transaction, input: ImportedOffer, now: Da
     comparisonPriceMinor: claim?.amountMinor ?? null,
     comparisonPriceSource: claim ? input.comparisonPriceSource : null,
     comparisonPriceObservedAt: claim ? fetchedAt : null,
+    comparisonPriceOrigin: claim ? ("feed" as const) : null,
     needsMatchReview,
     matchReviewNote,
   };
@@ -303,12 +310,20 @@ async function applyInTransaction(tx: Transaction, input: ImportedOffer, now: Da
     lastCheckedAt: fetchedAt,
   };
   const outcome = { productId, published: publicationState === "published", holdReasons };
+  const observe = (offerId: string) =>
+    recordPriceObservation(tx, {
+      offerId,
+      price: input.price,
+      observedAt: fetchedAt,
+      provenance: { source: "feed", feedSourceKey: input.source, importRunId: input.importRunId },
+    });
 
   if (!existing) {
     const [created] = await tx
       .insert(retailerOffers)
       .values({ ...row, origin: "feed", source: input.source, externalId: input.externalId })
       .returning({ id: retailerOffers.id });
+    await observe(created!.id);
     return { status: "created", offerId: created!.id, ...outcome };
   }
 
@@ -326,6 +341,7 @@ async function applyInTransaction(tx: Transaction, input: ImportedOffer, now: Da
     "expiresOn",
     "comparisonPriceMinor",
     "comparisonPriceSource",
+    "comparisonPriceOrigin",
     "needsMatchReview",
     "matchReviewNote",
     "publicationState",
@@ -338,6 +354,7 @@ async function applyInTransaction(tx: Transaction, input: ImportedOffer, now: Da
     .update(retailerOffers)
     .set({ ...row, ...(changed ? { updatedAt: sql`now()` } : {}) })
     .where(eq(retailerOffers.id, existing.id));
+  await observe(existing.id);
   return { status: changed ? "updated" : "unchanged", offerId: existing.id, ...outcome };
 }
 
@@ -345,7 +362,9 @@ async function applyInTransaction(tx: Transaction, input: ImportedOffer, now: Da
  * Creates or updates the Retailer Offer for one source record, keyed by its
  * source and source record id, creating its Product when no Product shares
  * its identifiers. Uncertain matches are never merged: the offer is flagged
- * for editorial review and held back. Writes are atomic per record.
+ * for editorial review and held back. Every applied record also records a
+ * Price Observation (fetch time, Feed Source and Import Run), unchanged prices
+ * included, so the price's freshness is evidenced. Writes are atomic per record.
  */
 export async function applyImportedOffer(input: ImportedOffer, now: Date = new Date()): Promise<ImportOutcome> {
   for (let attempt = 1; ; attempt++) {

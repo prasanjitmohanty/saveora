@@ -50,6 +50,27 @@
       "when": 1795627780627,
       "tag": "0006_backfill_offer_origin",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795629360869,
+      "tag": "0007_price_observations",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795629365326,
+      "tag": "0008_price_observation_retention",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795629382591,
+      "tag": "0009_require_comparison_price_origin",
+      "breakpoints": true
     }
   ]
 }

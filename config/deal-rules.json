@@ -1,0 +1,6 @@
+{
+  "format": "saveora-deal-rules/v1",
+  "status": "approved",
+  "note": "Deal Rules approved by the platform owner. Empty until thresholds have been calibrated from representative pilot-feed data and recorded here with their calibration; a category without a rule (its own or its parent's) shows no Deals. See docs/adr/0003-comparison-price-evidence.md.",
+  "rules": {}
+}

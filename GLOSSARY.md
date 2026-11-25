@@ -43,6 +43,15 @@ Approved **Affiliate Commissions** after later reversals have been subtracted.
 **Price Observation**:
 A price recorded for a **Retailer Offer** at a particular time, together with the source that provided it.
 
+**Comparison Price**:
+An earlier price a **Retailer Offer**'s current price is compared with to claim a saving. It counts as evidence only when it comes from the platform's own **Price Observations** of that offer or from an **Editor**'s record of its source and observation time; a retailer- or feed-supplied "was" or RRP price alone never does.
+
+**Verified Saving**:
+The difference between a **Comparison Price** with traceable evidence and a current price observed within the last 24 hours, in pounds and as a percentage of the comparison price.
+
+**Deal Rule**:
+A **Category**'s minimum relative and absolute **Verified Saving** for a **Deal**, calibrated from pilot-feed data and approved by the platform owner. A subcategory without its own rule uses its parent's; a **Category** with neither has no **Deals**.
+
 **Stale Offer**:
 A **Retailer Offer** that has not been revalidated within 24 hours. It is excluded from active deal discovery and may remain visible only as explicitly unverified.
 

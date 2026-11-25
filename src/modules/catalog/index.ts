@@ -65,9 +65,19 @@ export {
   type ImportOutcome,
 } from "./imports";
 export {
+  FRESHNESS_WINDOW_MS,
+  type ComparisonEvidence,
+  type DealRule,
+  type OfferPricing,
+  type PriceFreshness,
+  type VerifiedSaving,
+} from "./deals";
+export { listOfferDealStatuses, type OfferDealStatus } from "./pricing";
+export {
   auditActionLabels,
   auditFieldLabels,
   deliveryRegionLabels,
+  describeComparisonEvidence,
   formatAuditValue,
   publicationStateLabels,
   stockStatusLabels,

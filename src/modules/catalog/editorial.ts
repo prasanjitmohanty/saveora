@@ -6,6 +6,7 @@ import { and, asc, count, desc, eq, ne, sql } from "drizzle-orm";
 import { getDb, type Database, type DbExecutor } from "@/db/client";
 import { isCalendarDate, londonDate, londonLocalToInstant } from "@/lib/london-time";
 import { parsePounds } from "@/lib/money";
+import { recordPriceObservation } from "./observations";
 import { penceToPounds, toLondonLocalInput } from "./presentation";
 import { checkRetailerUrl, normaliseGtin } from "./rules";
 import {
@@ -59,10 +60,12 @@ async function recordAudit(
   entityId: string,
   action: string,
   changes: Changes,
-): Promise<void> {
-  await tx
+): Promise<string> {
+  const [entry] = await tx
     .insert(auditEntries)
-    .values({ actorId: actor.id, actorName: actor.name, entityType, entityId, action, changes });
+    .values({ actorId: actor.id, actorName: actor.name, entityType, entityId, action, changes })
+    .returning({ id: auditEntries.id });
+  return entry!.id;
 }
 
 /**
@@ -665,21 +668,23 @@ export async function createManualOffer(productId: string, draft: OfferDraft, ac
   if (validation.errors) return { ok: false, errors: validation.errors };
   const { values } = validation;
 
+  const now = new Date();
   const offerId = await getDb().transaction(async (tx) => {
     const [created] = await tx
       .insert(retailerOffers)
       .values({
         ...offerColumns(values),
+        comparisonPriceOrigin: values.comparisonPriceMinor === null ? null : "editor",
         productId,
         origin: "editor",
         source: MANUAL_SOURCE,
         externalId: randomUUID(),
         currency: "GBP",
-        lastCheckedAt: new Date(),
+        lastCheckedAt: now,
         publicationState: "draft",
       })
       .returning({ id: retailerOffers.id });
-    await recordAudit(
+    const auditEntryId = await recordAudit(
       tx,
       actor,
       "retailer_offer",
@@ -687,6 +692,12 @@ export async function createManualOffer(productId: string, draft: OfferDraft, ac
       "created",
       diff({}, { ...offerAuditValues(values), publicationState: "draft" }),
     );
+    await recordPriceObservation(tx, {
+      offerId: created!.id,
+      price: { amountMinor: values.priceMinor, currency: "GBP" },
+      observedAt: now,
+      provenance: { source: "editor", editor: actor, auditEntryId },
+    });
     return created!.id;
   });
   return { ok: true, offerId };
@@ -765,6 +776,11 @@ export async function getOfferForEditing(offerId: string): Promise<OfferForEditi
 /**
  * Updates a Retailer Offer. The publication rules apply to every save, so a
  * published offer can never be edited into a state that couldn't be published.
+ * Every save records that the Editor checked the offer: a Price Observation of
+ * its price, referencing the save's audit entry ("updated", or "checked" when
+ * nothing changed). A comparison price counts as the Editor's evidence only
+ * once the Editor enters or changes it; an imported was price left as it is
+ * stays the feed's.
  */
 export async function updateRetailerOffer(offerId: string, draft: OfferDraft, actor: Actor): Promise<SaveOfferResult> {
   const current = await loadOffer(offerId);
@@ -773,13 +789,35 @@ export async function updateRetailerOffer(offerId: string, draft: OfferDraft, ac
   if (validation.errors) return { ok: false, errors: validation.errors };
   const { values } = validation;
 
+  const comparisonUnchanged =
+    values.comparisonPriceMinor === current.comparisonPriceMinor &&
+    values.comparisonPriceSource === current.comparisonPriceSource &&
+    values.comparisonPriceObservedAt?.getTime() === current.comparisonPriceObservedAt?.getTime();
+  const comparisonPriceOrigin =
+    values.comparisonPriceMinor === null ? null : comparisonUnchanged ? current.comparisonPriceOrigin : "editor";
+
+  const now = new Date();
   await getDb().transaction(async (tx) => {
     await tx
       .update(retailerOffers)
-      .set({ ...offerColumns(values), lastCheckedAt: new Date(), updatedAt: sql`now()` })
+      .set({ ...offerColumns(values), comparisonPriceOrigin, lastCheckedAt: now, updatedAt: sql`now()` })
       .where(eq(retailerOffers.id, offerId));
     const changes = diff(offerAuditValues(current), offerAuditValues(values));
-    if (Object.keys(changes).length) await recordAudit(tx, actor, "retailer_offer", offerId, "updated", changes);
+    const changed = Object.keys(changes).length > 0;
+    const auditEntryId = await recordAudit(
+      tx,
+      actor,
+      "retailer_offer",
+      offerId,
+      changed ? "updated" : "checked",
+      changes,
+    );
+    await recordPriceObservation(tx, {
+      offerId,
+      price: { amountMinor: values.priceMinor, currency: "GBP" },
+      observedAt: now,
+      provenance: { source: "editor", editor: actor, auditEntryId },
+    });
   });
   return { ok: true, offerId };
 }

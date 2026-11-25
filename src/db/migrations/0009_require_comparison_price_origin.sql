@@ -1,0 +1,2 @@
+ALTER TABLE "retailer_offers" DROP CONSTRAINT "retailer_offers_comparison_price_evidenced";--> statement-breakpoint
+ALTER TABLE "retailer_offers" ADD CONSTRAINT "retailer_offers_comparison_price_evidenced" CHECK ("retailer_offers"."comparison_price_minor" is null or ("retailer_offers"."comparison_price_minor" >= 0 and "retailer_offers"."comparison_price_source" is not null and "retailer_offers"."comparison_price_observed_at" is not null and "retailer_offers"."comparison_price_origin" is not null));
