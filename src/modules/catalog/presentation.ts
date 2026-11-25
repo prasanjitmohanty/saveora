@@ -10,6 +10,7 @@ import type {
   Stackability,
 } from "./promotions";
 import type { DeliveryRegion, PublicationState, StockStatus } from "./schema";
+import type { VatBasis } from "./vat";
 
 export const stockStatusLabels: Record<StockStatus, string> = {
   in_stock: "In stock",
@@ -24,6 +25,13 @@ export const deliveryRegionLabels: Record<DeliveryRegion, string> = {
   scotland: "Scotland",
   wales: "Wales",
   northern_ireland: "Northern Ireland",
+};
+
+/** Shown beside a price only when the source stated its VAT basis. */
+export const vatBasisLabels: Record<VatBasis, string> = {
+  includes: "Includes VAT",
+  excludes: "Excludes VAT",
+  not_stated: "Not stated by the source",
 };
 
 export const publicationStateLabels: Record<PublicationState, string> = {
@@ -55,9 +63,13 @@ export const auditFieldLabels: Record<string, string> = {
   bundleItems: "Bundle contents",
   retailer: "Retailer",
   priceMinor: "Price",
+  vatBasis: "VAT basis",
   stockStatus: "Stock status",
   retailerUrl: "Retailer product URL",
-  deliveryRegions: "Delivery regions",
+  deliveryRegions: "Delivers to",
+  nonDeliveryRegions: "Doesn’t deliver to",
+  deliveryCosts: "Delivery charges",
+  deliveryRestrictions: "Delivery restrictions",
   purchaseConditions: "Purchase conditions and promotion terms",
   sourceDetails: "Offer source",
   expiresOn: "Offer expires on",
@@ -90,10 +102,21 @@ export function formatAuditValue(field: string, value: unknown): string {
       return stockStatusLabels[value as StockStatus] ?? String(value);
     case "publicationState":
       return publicationStateLabels[value as PublicationState] ?? String(value);
-    case "deliveryRegions": {
+    case "deliveryRegions":
+    case "nonDeliveryRegions": {
       const regions = value as DeliveryRegion[];
       return regions.length ? regions.map((region) => deliveryRegionLabels[region] ?? region).join(", ") : "None";
     }
+    case "deliveryCosts":
+      return (Object.keys(deliveryRegionLabels) as DeliveryRegion[])
+        .filter((region) => typeof (value as Record<string, number>)[region] === "number")
+        .map((region) => {
+          const amountMinor = (value as Record<string, number>)[region]!;
+          return `${deliveryRegionLabels[region]} ${amountMinor === 0 ? "free" : formatMoney({ amountMinor, currency: "GBP" })}`;
+        })
+        .join("; ");
+    case "vatBasis":
+      return vatBasisLabels[value as VatBasis] ?? String(value);
     case "needsMatchReview":
       return value ? "Needs review" : "Confirmed";
     case "paused":
@@ -145,16 +168,6 @@ export function describeComparisonEvidence(evidence: ComparisonEvidence): string
   return londonDate(evidence.from) === londonDate(evidence.to)
     ? `Price observed at ${price} on ${evidenceDateFormat.format(evidence.to)}`
     : `Price observed at ${price} from ${evidenceDateFormat.formatRange(evidence.from, evidence.to)}`;
-}
-
-const regionList = new Intl.ListFormat("en-GB", { style: "long", type: "conjunction" });
-
-/** Where an offer delivers, e.g. "Delivers to England and Wales" or "Delivers across the UK". */
-export function describeDeliveryRegions(regions: readonly DeliveryRegion[]): string {
-  const known = Object.keys(deliveryRegionLabels) as DeliveryRegion[];
-  if (known.every((region) => regions.includes(region))) return "Delivers across the UK";
-  if (!regions.length) return "Delivery regions not stated";
-  return `Delivers to ${regionList.format(known.filter((region) => regions.includes(region)).map((region) => deliveryRegionLabels[region]))}`;
 }
 
 /** A London calendar date (`YYYY-MM-DD`) for shoppers, e.g. "31 Dec 2026". */

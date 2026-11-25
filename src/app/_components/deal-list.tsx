@@ -1,14 +1,19 @@
 import Link from "next/link";
 import { formatMoney } from "@/lib/money";
 import {
-  describeDeliveryRegions,
+  deliveryRegionLabels,
+  describeDeliveryCharges,
+  describeDeliveryCoverage,
   describePromotionValue,
+  describeRegionalDelivery,
   productDisplayName,
   stockStatusLabels,
   variantSummary,
   type DealListing,
   type DiscoveryProduct,
 } from "@/modules/catalog";
+import { regionHref } from "../_lib/discovery-params";
+import { VatBasisNote } from "./delivery";
 import { dateTimeFormat, linkClass, typeLabelClass } from "./styles";
 
 /** A Product's name with its variant, as listed, e.g. "Lumio Aero Wireless Headphones – Midnight Black". */
@@ -35,11 +40,13 @@ function DealCard({ deal, headingLevel }: { deal: DealListing; headingLevel: 2 |
   const headingId = `deal-${deal.offerId}`;
   const saving = deal.verifiedSaving;
   const { coupon, cashback } = deal.promotions;
+  // The chosen delivery nation travels with the shopper, in the URL only.
+  const region = deal.regional?.region ?? null;
   return (
     <article aria-labelledby={headingId} className="flex w-full flex-col rounded-lg border border-slate-300 p-4">
       <Heading id={headingId} className="text-lg font-semibold leading-snug">
         <Link
-          href={`/products/${deal.product.slug}`}
+          href={regionHref(`/products/${deal.product.slug}`, region)}
           className="text-brand-700 underline-offset-4 hover:text-brand-800 hover:underline"
         >
           {listedName(deal.product)}
@@ -52,6 +59,7 @@ function DealCard({ deal, headingLevel }: { deal: DealListing; headingLevel: 2 |
         {deal.bundleContents && <span className={typeLabelClass}>Bundle</span>}
         <span className="text-2xl font-bold tabular-nums">{formatMoney(deal.price)}</span>
       </p>
+      <VatBasisNote vatBasis={deal.vatBasis} />
       <p className="mt-1 font-semibold text-emerald-900">
         Save {formatMoney(saving.amount)} ({saving.percent}%)
       </p>
@@ -85,7 +93,7 @@ function DealCard({ deal, headingLevel }: { deal: DealListing; headingLevel: 2 |
           <dt className="sr-only">Retailer</dt>
           <dd>
             at{" "}
-            <Link href={`/retailers/${deal.retailer.slug}`} className={linkClass}>
+            <Link href={regionHref(`/retailers/${deal.retailer.slug}`, region)} className={linkClass}>
               {deal.retailer.name}
             </Link>
           </dd>
@@ -96,8 +104,23 @@ function DealCard({ deal, headingLevel }: { deal: DealListing; headingLevel: 2 |
         </div>
         <div>
           <dt className="sr-only">Delivery</dt>
-          <dd>{describeDeliveryRegions(deal.deliveryRegions)}</dd>
+          <dd>{describeDeliveryCoverage(deal.delivery)}</dd>
+          {deal.regional ? (
+            <dd className="font-semibold">{describeRegionalDelivery(deal.regional)}</dd>
+          ) : (
+            describeDeliveryCharges(deal.delivery).map((line) => <dd key={line}>{line}</dd>)
+          )}
         </div>
+        {deal.regional?.deliveredTotal && (
+          <div>
+            <dt className="sr-only">Delivered total</dt>
+            <dd className="font-semibold tabular-nums">
+              {formatMoney(deal.regional.deliveredTotal.total)} delivered to{" "}
+              {deliveryRegionLabels[deal.regional.region]}
+              {deal.regional.deliveredTotal.code && ` with code ${deal.regional.deliveredTotal.code}`}
+            </dd>
+          </div>
+        )}
       </dl>
       <p className="mt-auto pt-3 text-sm text-slate-700">
         Price verified <time dateTime={deal.lastVerifiedAt.toISOString()}>{dateTimeFormat.format(deal.lastVerifiedAt)}</time>

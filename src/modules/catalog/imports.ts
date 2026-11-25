@@ -8,12 +8,14 @@ import { assertValidMoney, type Money } from "@/lib/money";
 import {
   blankOfferDraft,
   canonical,
+  deliveryDraft,
   uniqueProductSlug,
   validateOfferDraft,
   type FieldErrors,
   type OfferDraft,
   type Transaction,
 } from "./editorial";
+import type { DeliveryTerms, VatBasis } from "./delivery";
 import { recordPriceObservation } from "./observations";
 import type { CashbackTerms, CouponTerms } from "./promotions";
 import { penceToPounds, toLondonLocalInput } from "./presentation";
@@ -24,7 +26,6 @@ import {
   products,
   retailerOffers,
   retailers,
-  type DeliveryRegion,
   type PublicationState,
   type StockStatus,
 } from "./schema";
@@ -54,8 +55,9 @@ export type ImportedOffer = {
   /** Provenance recorded with a comparison price, e.g. "Pilot fixture feed (network fixture, feed pilot)". */
   comparisonPriceSource: string;
   stockStatus: StockStatus;
-  deliveryRegions: DeliveryRegion[];
-  deliveryCost: Money | null;
+  /** Availability and known cost per launch nation, and restriction text, as the source stated them. */
+  delivery: DeliveryTerms;
+  vatBasis: VatBasis;
   retailerUrl: string | null;
   affiliateUrl: string | null;
   /** Free-text promotion terms, shown as the retailer stated them. */
@@ -166,7 +168,7 @@ function productName(brand: string, title: string): string {
 function holdReasonsFor(errors: FieldErrors, input: ImportedOffer, expiresOn: string | null): string[] {
   return Object.entries(errors).map(([field, message]) => {
     if (field === "retailerUrl" && !input.retailerUrl) return "The source supplied no retailer product URL";
-    if (field === "deliveryRegions") return "The source supplied no delivery regions";
+    if (field === "delivery") return "The source supplied no delivery regions";
     if (field === "expiresOn" && expiresOn) return `The source says this offer expired on ${expiresOn}`;
     return message;
   });
@@ -356,8 +358,11 @@ async function applyInTransaction(tx: Transaction, input: ImportedOffer, now: Da
     stockStatus: input.stockStatus,
     retailerUrl: input.retailerUrl,
     affiliateUrl: input.affiliateUrl,
-    deliveryRegions: input.deliveryRegions,
-    deliveryCostMinor: input.deliveryCost?.amountMinor ?? null,
+    deliveryRegions: input.delivery.deliversTo,
+    nonDeliveryRegions: input.delivery.doesNotDeliverTo,
+    deliveryCosts: input.delivery.costs,
+    deliveryRestrictions: input.delivery.restrictions,
+    vatBasis: input.vatBasis,
     purchaseConditions: input.promotionText,
     coupon: input.coupon,
     cashback: input.cashback,
@@ -379,7 +384,8 @@ async function applyInTransaction(tx: Transaction, input: ImportedOffer, now: Da
     price: penceToPounds(values.priceMinor),
     stockStatus: values.stockStatus,
     retailerUrl: values.retailerUrl ?? "",
-    deliveryRegions: values.deliveryRegions,
+    vatBasis: values.vatBasis,
+    ...deliveryDraft(values),
     purchaseConditions: values.purchaseConditions ?? "",
     sourceDetails: values.sourceDetails,
     expiresOn: expiresOn ?? "",
@@ -450,7 +456,10 @@ async function applyInTransaction(tx: Transaction, input: ImportedOffer, now: Da
     "retailerUrl",
     "affiliateUrl",
     "deliveryRegions",
-    "deliveryCostMinor",
+    "nonDeliveryRegions",
+    "deliveryCosts",
+    "deliveryRestrictions",
+    "vatBasis",
     "purchaseConditions",
     "coupon",
     "cashback",

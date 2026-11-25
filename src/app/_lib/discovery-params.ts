@@ -53,6 +53,21 @@ function first(value: string | string[] | undefined): string {
   return (Array.isArray(value) ? value[0] : value)?.trim() ?? "";
 }
 
+/**
+ * The shopper's chosen delivery nation (`region`), or null. It is only ever
+ * chosen by the shopper and carried in the URL between discovery and Product
+ * pages: never inferred from IP, geolocation or language, never stored in a cookie.
+ */
+export function parseRegion(params: SearchParams): DeliveryRegion | null {
+  const region = first(params.region);
+  return (deliveryRegions as readonly string[]).includes(region) ? (region as DeliveryRegion) : null;
+}
+
+/** A link to `path` that keeps the chosen delivery nation. */
+export function regionHref(path: string, region: DeliveryRegion | null): string {
+  return region ? `${path}?${new URLSearchParams({ region })}` : path;
+}
+
 /** Reads discovery state from search params. `allowQuery` is false on category and retailer pages. */
 export function parseDiscoveryParams(params: SearchParams, options: { allowQuery: boolean }): DiscoveryParams {
   const form: DiscoveryForm = {

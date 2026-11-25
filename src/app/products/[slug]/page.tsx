@@ -5,8 +5,9 @@ import { connection } from "next/server";
 import { cache } from "react";
 import { formatMoney } from "@/lib/money";
 import {
+  deliveryRegionLabels,
   describeComparisonEvidence,
-  describeDeliveryRegions,
+  describeRegionalDelivery,
   getProductPage,
   productDisplayName,
   stockStatusLabels,
@@ -14,40 +15,49 @@ import {
   variantSummary,
   type BundleItemView,
   type BundleSummary,
+  type DeliveryRegion,
   type OfferPromotions,
+  type RegionalOffer,
   type RetailerOfferView,
   type VerifiedSaving,
 } from "@/modules/catalog";
 import { listedName } from "../../_components/deal-list";
+import { DeliveryDetails, VatBasisNote } from "../../_components/delivery";
+import { NationForm } from "../../_components/nation-form";
 import { CashbackDetails, CouponDetails, StatedTerms } from "../../_components/promotions";
 import { dateTimeFormat, linkClass, typeLabelClass } from "../../_components/styles";
+import { parseRegion, regionHref, type SearchParams } from "../../_lib/discovery-params";
 
-type Props = { params: Promise<{ slug: string }> };
+type Props = { params: Promise<{ slug: string }>; searchParams: Promise<SearchParams> };
 
 // Offers change independently of deploys, so read them per request.
-const loadProductPage = cache(async (slug: string) => {
+const loadProductPage = cache(async (slug: string, region: DeliveryRegion | null) => {
   await connection();
-  const page = await getProductPage(slug);
+  const page = await getProductPage(slug, { region: region ?? undefined });
   if (!page) notFound();
   return page;
 });
 
 // A Product page is indexable while it has Retailer Offers to compare; without any it isn't informative.
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { product, offers } = await loadProductPage((await params).slug);
+// A chosen delivery nation is a query-string variant of the canonical page, so it isn't indexed.
+export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
+  const region = parseRegion(await searchParams);
+  const { product, offers } = await loadProductPage((await params).slug, region);
   const name = productDisplayName(product);
   const variant = variantSummary(product);
   return {
     title: variant ? `${name} – ${variant}` : name,
     description: `Compare current prices and availability for ${name} from UK retailers.`,
     alternates: { canonical: `/products/${product.slug}` },
-    ...(offers.length ? {} : { robots: { index: false, follow: true } }),
+    ...(offers.length && !region ? {} : { robots: { index: false, follow: true } }),
   };
 }
 
-export default async function ProductPage({ params }: Props) {
+export default async function ProductPage({ params, searchParams }: Props) {
+  const region = parseRegion(await searchParams);
   const { product, category, offers, bundleContents, includedInBundles } = await loadProductPage(
     (await params).slug,
+    region,
   );
   const details: [term: string, value: string][] = [["Brand", product.brand], ...variantAttributeEntries(product)];
   if (product.gtin) details.push(["GTIN", product.gtin]);
@@ -66,7 +76,7 @@ export default async function ProductPage({ params }: Props) {
             {[...(category.parent ? [category.parent] : []), category].map((crumb) => (
               <li key={crumb.slug}>
                 <span aria-hidden="true">› </span>
-                <Link href={`/categories/${crumb.slug}`} className={linkClass}>
+                <Link href={regionHref(`/categories/${crumb.slug}`, region)} className={linkClass}>
                   {crumb.name}
                 </Link>
               </li>
@@ -96,7 +106,7 @@ export default async function ProductPage({ params }: Props) {
         </dl>
       </section>
 
-      {bundleContents && <BundleContents contents={bundleContents} />}
+      {bundleContents && <BundleContents contents={bundleContents} region={region} />}
 
       <section aria-labelledby="offers-heading" className="mt-10">
         <h2 id="offers-heading" className="text-xl font-semibold">
@@ -107,15 +117,18 @@ export default async function ProductPage({ params }: Props) {
         ) : (
           <>
             <p className="mt-2 text-slate-700">
-              Each retailer’s offer is listed separately, cheapest first. Only offers marked Deal have a verified saving;
-              the others are shown at their current price. Whether a link earns us commission never changes the order.
+              Each retailer’s offer is listed separately, cheapest first
+              {region && `, with offers that deliver to ${deliveryRegionLabels[region]} before the others`}. Only offers
+              marked Deal have a verified saving; the others are shown at their current price. Delivery charges are shown
+              separately from the item price. Whether a link earns us commission never changes the order.
             </p>
-            <OffersTable offers={offers} />
+            <NationForm path={`/products/${product.slug}`} region={region} />
+            <OffersTable offers={offers} region={region} />
           </>
         )}
       </section>
 
-      {includedInBundles.length > 0 && <IncludedInBundles bundles={includedInBundles} />}
+      {includedInBundles.length > 0 && <IncludedInBundles bundles={includedInBundles} region={region} />}
     </article>
   );
 }
@@ -124,7 +137,7 @@ function contentsLine(item: BundleItemView): string {
   return `${item.quantity} × ${listedName(item.product)}`;
 }
 
-function BundleContents({ contents }: { contents: BundleItemView[] }) {
+function BundleContents({ contents, region }: { contents: BundleItemView[]; region: DeliveryRegion | null }) {
   return (
     <section aria-labelledby="bundle-contents-heading" className="mt-6">
       <h2 id="bundle-contents-heading" className="text-xl font-semibold">
@@ -134,7 +147,7 @@ function BundleContents({ contents }: { contents: BundleItemView[] }) {
         {contents.map((item) => (
           <li key={item.product.slug}>
             {item.quantity} ×{" "}
-            <Link href={`/products/${item.product.slug}`} className={linkClass}>
+            <Link href={regionHref(`/products/${item.product.slug}`, region)} className={linkClass}>
               {listedName(item.product)}
             </Link>
           </li>
@@ -149,7 +162,7 @@ function BundleContents({ contents }: { contents: BundleItemView[] }) {
 }
 
 /** Bundles are separate offers: listed apart from this Product's own comparison, never merged into it. */
-function IncludedInBundles({ bundles }: { bundles: BundleSummary[] }) {
+function IncludedInBundles({ bundles, region }: { bundles: BundleSummary[]; region: DeliveryRegion | null }) {
   return (
     <section aria-labelledby="bundles-heading" className="mt-10">
       <h2 id="bundles-heading" className="text-xl font-semibold">
@@ -168,7 +181,7 @@ function IncludedInBundles({ bundles }: { bundles: BundleSummary[] }) {
                   <span className={typeLabelClass}>Bundle</span>
                 </p>
                 <h3 id={headingId} className="mt-2 text-lg font-semibold">
-                  <Link href={`/products/${bundle.product.slug}`} className={linkClass}>
+                  <Link href={regionHref(`/products/${bundle.product.slug}`, region)} className={linkClass}>
                     {listedName(bundle.product)}
                   </Link>
                 </h3>
@@ -188,7 +201,7 @@ function IncludedInBundles({ bundles }: { bundles: BundleSummary[] }) {
   );
 }
 
-function OffersTable({ offers }: { offers: RetailerOfferView[] }) {
+function OffersTable({ offers, region }: { offers: RetailerOfferView[]; region: DeliveryRegion | null }) {
   // Savings are only ever shown for Deals: other offers show their current price alone.
   const showSavings = offers.some((offer) => offer.pricing.isDeal);
   const showPromotions = offers.some(
@@ -220,6 +233,14 @@ function OffersTable({ offers }: { offers: RetailerOfferView[] }) {
               Availability
             </th>
             <th scope="col" className="py-2 pr-4 font-semibold">
+              Delivery
+            </th>
+            {region && (
+              <th scope="col" className="py-2 pr-4 font-semibold">
+                Delivered to {deliveryRegionLabels[region]}
+              </th>
+            )}
+            <th scope="col" className="py-2 pr-4 font-semibold">
               Last checked
             </th>
             <th scope="col" className="py-2 font-semibold">
@@ -235,6 +256,7 @@ function OffersTable({ offers }: { offers: RetailerOfferView[] }) {
               </th>
               <td className="py-3 pr-4 text-right tabular-nums">
                 <span className="text-lg font-semibold">{formatMoney(offer.price)}</span>
+                <VatBasisNote vatBasis={offer.vatBasis} />
                 {offer.promotions.coupon?.saving && (
                   <span className="block text-sm font-semibold">
                     {formatMoney(offer.promotions.coupon.saving.priceWithCode)} with code{" "}
@@ -260,10 +282,18 @@ function OffersTable({ offers }: { offers: RetailerOfferView[] }) {
                   <PromotionDetails offer={offer} />
                 </td>
               )}
-              <td className="py-3 pr-4">
-                {stockStatusLabels[offer.stockStatus]}
-                <span className="block text-sm text-slate-700">{describeDeliveryRegions(offer.deliveryRegions)}</span>
+              <td className="py-3 pr-4">{stockStatusLabels[offer.stockStatus]}</td>
+              <td className="py-3 pr-4 align-top">
+                {offer.regional && (
+                  <p className="mb-2 text-sm font-semibold text-slate-900">{describeRegionalDelivery(offer.regional)}</p>
+                )}
+                <DeliveryDetails delivery={offer.delivery} id={`offer-${offer.id}`} />
               </td>
+              {offer.regional && (
+                <td className="py-3 pr-4 align-top">
+                  <DeliveredTotal regional={offer.regional} />
+                </td>
+              )}
               <td className="py-3 pr-4 text-slate-700">
                 <time dateTime={offer.lastCheckedAt.toISOString()}>{dateTimeFormat.format(offer.lastCheckedAt)}</time>
               </td>
@@ -276,6 +306,32 @@ function OffersTable({ offers }: { offers: RetailerOfferView[] }) {
       </table>
     </div>
   );
+}
+
+/** A delivered total only when the offer delivers to the chosen nation and the charge is known; never a guess. */
+function DeliveredTotal({ regional }: { regional: RegionalOffer }) {
+  const nation = deliveryRegionLabels[regional.region];
+  const { deliveredTotal, deliveryCost } = regional;
+  if (deliveredTotal && deliveryCost) {
+    return (
+      <div className="text-sm tabular-nums">
+        <p className="text-base font-semibold">
+          {formatMoney(deliveredTotal.total)} delivered to {nation}
+        </p>
+        <p className="text-slate-700">
+          {formatMoney(deliveredTotal.itemPrice)} {deliveredTotal.code ? `with code ${deliveredTotal.code}` : "item"} +{" "}
+          {deliveryCost.amountMinor === 0 ? "free delivery" : `${formatMoney(deliveryCost)} delivery`}
+        </p>
+      </div>
+    );
+  }
+  const reason =
+    regional.availability === "unavailable"
+      ? `Doesn’t deliver to ${nation}`
+      : regional.availability === "unknown"
+        ? `No delivered total: delivery to ${nation} not confirmed`
+        : "No delivered total: delivery charge not stated";
+  return <p className="text-sm text-slate-700">{reason}</p>;
 }
 
 /** Each promotion component separately, with a text label for its type. */

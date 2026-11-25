@@ -16,6 +16,7 @@ import { and, asc, desc, eq, exists, gt, gte, inArray, lte, or, sql, type SQL } 
 import { getDb } from "@/db/client";
 import type { Money } from "@/lib/money";
 import { listBundleContents, type BundleItemView } from "./bundles";
+import { assessRegionalOffer, offerDelivery, type OfferDelivery, type RegionalOffer, type VatBasis } from "./delivery";
 import { loadDealRules } from "./deal-rules";
 import { FRESHNESS_WINDOW_MS, type VerifiedSaving } from "./deals";
 import {
@@ -24,7 +25,7 @@ import {
   parentCategories,
   shopperVisibleOfferColumns,
 } from "./pricing";
-import { assessOfferPromotions, type OfferPromotions } from "./promotions";
+import { assessOfferPromotions, priceWithCountedCoupon, type OfferPromotions } from "./promotions";
 import {
   merchantReliability,
   rankDeals,
@@ -70,7 +71,11 @@ export type DealSearch = {
   /** Minimum verified saving, whole percent of the comparison price. */
   minSavingPercent?: number;
   availability?: AvailabilityFilter;
-  /** Only offers that deliver to this UK nation. */
+  /**
+   * The shopper's chosen delivery nation: only offers the source confirms
+   * deliver there (unknown availability is excluded too), each with its
+   * delivery there and any delivered total. Never changes ranking.
+   */
   region?: DeliveryRegion;
   /** Defaults to `relevance` with a query and `recommended` without one. */
   sort?: DealSort;
@@ -93,8 +98,12 @@ export type DealListing = {
   product: DiscoveryProduct;
   retailer: { slug: string; name: string };
   price: Money;
+  vatBasis: VatBasis;
   stockStatus: StockStatus;
-  deliveryRegions: DeliveryRegion[];
+  /** Availability and known delivery cost per launch nation. */
+  delivery: OfferDelivery;
+  /** Delivery to the chosen nation and any delivered total; null without a chosen nation. */
+  regional: RegionalOffer | null;
   verifiedSaving: VerifiedSaving;
   /** When the current price was last observed (within the last 24 hours). */
   lastVerifiedAt: Date;
@@ -243,6 +252,10 @@ export async function searchDeals(search: DealSearch = {}): Promise<DealSearchRe
           ...shopperVisibleOfferColumns,
           retailerId: retailerOffers.retailerId,
           deliveryRegions: retailerOffers.deliveryRegions,
+          nonDeliveryRegions: retailerOffers.nonDeliveryRegions,
+          deliveryCosts: retailerOffers.deliveryCosts,
+          deliveryRestrictions: retailerOffers.deliveryRestrictions,
+          vatBasis: retailerOffers.vatBasis,
           coupon: retailerOffers.coupon,
           cashback: retailerOffers.cashback,
           productSlug: products.slug,
@@ -273,6 +286,23 @@ export async function searchDeals(search: DealSearch = {}): Promise<DealSearchRe
     if (!assessed.isDeal || assessed.freshness !== "fresh" || !saving || !assessed.lastVerifiedAt) continue;
     if (search.minSavingPercent !== undefined && saving.percent < search.minSavingPercent) continue;
     const price: Money = { amountMinor: offer.priceMinor, currency: offer.currency as Money["currency"] };
+    const promotions = assessOfferPromotions({
+      coupon: offer.coupon,
+      cashback: offer.cashback,
+      statedTerms: null,
+      lastCheckedAt: offer.lastCheckedAt,
+      price,
+      pricing: assessed,
+      comparisonPrice:
+        offer.comparisonPriceMinor === null ? null : { amountMinor: offer.comparisonPriceMinor, currency: price.currency },
+      now,
+    });
+    const delivery = offerDelivery({
+      deliversTo: offer.deliveryRegions,
+      doesNotDeliverTo: offer.nonDeliveryRegions,
+      costs: offer.deliveryCosts,
+      restrictions: offer.deliveryRestrictions,
+    });
     deals.push({
       id: offer.id,
       productId: offer.productId,
@@ -293,22 +323,16 @@ export async function searchDeals(search: DealSearch = {}): Promise<DealSearchRe
         },
         retailer: { slug: offer.retailerSlug, name: offer.retailerName },
         price,
+        vatBasis: offer.vatBasis,
         stockStatus: offer.stockStatus,
-        deliveryRegions: offer.deliveryRegions,
+        delivery,
+        regional: search.region
+          ? assessRegionalOffer({ delivery, region: search.region, price, priceWithCode: priceWithCountedCoupon(promotions) })
+          : null,
         verifiedSaving: saving,
         lastVerifiedAt: assessed.lastVerifiedAt,
         dealSince: assessed.currentPriceSince,
-        promotions: assessOfferPromotions({
-          coupon: offer.coupon,
-          cashback: offer.cashback,
-          statedTerms: null,
-          lastCheckedAt: offer.lastCheckedAt,
-          price,
-          pricing: assessed,
-          comparisonPrice:
-            offer.comparisonPriceMinor === null ? null : { amountMinor: offer.comparisonPriceMinor, currency: price.currency },
-          now,
-        }),
+        promotions,
       },
     });
   }

@@ -55,12 +55,20 @@ export async function createProduct(page: Page, product: ProductFields): Promise
   return page.url();
 }
 
+export const nations = ["England", "Scotland", "Wales", "Northern Ireland"] as const;
+export type Nation = (typeof nations)[number];
+export type NationDelivery = { delivers: "Delivers here" | "Doesn’t deliver here" | "Not known"; charge?: string };
+
 export type OfferFields = {
   retailer: string;
   price: string;
   stockStatus: string;
   retailerUrl: string;
+  /** Nations marked "Delivers here" with no charge; other nations "Not known" unless `delivery` says otherwise. */
   deliveryRegions: string[];
+  delivery?: Partial<Record<Nation, NationDelivery>>;
+  deliveryRestrictions?: string;
+  vatBasis?: string;
   purchaseConditions?: string;
   sourceDetails?: string;
   expiresOn?: string;
@@ -88,10 +96,8 @@ export async function fillOfferForm(page: Page, offer: OfferFields) {
   await page.getByLabel("Price (£)", { exact: true }).fill(offer.price);
   await page.getByLabel("Stock status").selectOption({ label: offer.stockStatus });
   await page.getByLabel("Retailer product URL").fill(offer.retailerUrl);
-  const regions = page.getByRole("group", { name: "Delivery regions" });
-  for (const region of ["England", "Scotland", "Wales", "Northern Ireland"]) {
-    await regions.getByLabel(region, { exact: true }).setChecked(offer.deliveryRegions.includes(region));
-  }
+  if (offer.vatBasis) await page.getByLabel("VAT basis of the price").selectOption({ label: offer.vatBasis });
+  await fillDelivery(page, offer);
   await page.getByLabel("Purchase conditions and promotion terms").fill(offer.purchaseConditions ?? "");
   await page.getByLabel("Offer source").fill(offer.sourceDetails ?? "");
   await page.getByLabel("Offer expires on").fill(offer.expiresOn ?? "");
@@ -107,4 +113,18 @@ export async function addOffer(page: Page, offer: OfferFields) {
   await fillOfferForm(page, offer);
   await page.getByRole("button", { name: "Save Retailer Offer" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText(`Retailer Offer from ${offer.retailer}`);
+}
+
+/** Fills the "Delivery by nation" fieldset: each nation's availability and charge. */
+export async function fillDelivery(page: Page, offer: Pick<OfferFields, "deliveryRegions" | "delivery" | "deliveryRestrictions">) {
+  const delivery = page.getByRole("group", { name: "Delivery by nation" });
+  for (const nation of nations) {
+    const stated: NationDelivery = offer.delivery?.[nation] ?? {
+      delivers: offer.deliveryRegions.includes(nation) ? "Delivers here" : "Not known",
+    };
+    const group = delivery.getByRole("group", { name: nation, exact: true });
+    await group.getByLabel(stated.delivers, { exact: true }).check();
+    await group.getByLabel(`Delivery charge to ${nation} (£)`).fill(stated.charge ?? "");
+  }
+  await page.getByLabel("Delivery restrictions").fill(offer.deliveryRestrictions ?? "");
 }

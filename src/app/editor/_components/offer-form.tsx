@@ -5,7 +5,7 @@ import type { OfferDraft } from "@/modules/catalog";
 import type { FormState } from "../_lib/form-state";
 import type { OfferFormOptions } from "../_lib/offer-form-options";
 import { ErrorSummary } from "./error-summary";
-import { buttonClass, CheckboxGroup, SelectField, TextAreaField, TextField } from "./fields";
+import { buttonClass, RadioGroup, SelectField, TextAreaField, TextField } from "./fields";
 
 type Props = {
   action: (state: FormState, formData: FormData) => Promise<FormState>;
@@ -17,16 +17,13 @@ type Props = {
 export function OfferForm({ action, options, defaults, submitLabel }: Props) {
   const [state, formAction, pending] = useActionState(action, {});
   const errors = state.errors ?? {};
-  const value = (name: keyof OfferDraft) => {
+  const value = (name: Exclude<keyof OfferDraft, "delivery">) => {
     const submitted = state.values ? state.values[name === "retailerSlug" ? "retailer" : name] : undefined;
     return String(submitted ?? (state.values ? "" : defaults[name]));
   };
-  const submittedRegions = state.values?.deliveryRegions;
-  const regions = state.values
-    ? submittedRegions === undefined
-      ? []
-      : [submittedRegions].flat()
-    : defaults.deliveryRegions;
+  // A nation's fields as submitted, or as stored when the form first loads.
+  const nationValue = (fieldName: string, stored: string) =>
+    state.values ? String(state.values[fieldName] ?? "") : stored;
 
   return (
     <form key={state.submission} action={formAction} noValidate>
@@ -47,11 +44,19 @@ export function OfferForm({ action, options, defaults, submitLabel }: Props) {
       <TextField
         name="price"
         label="Price (£)"
-        hint="The current price including VAT, in pounds and pence, like 129.99."
+        hint="The current item price as the retailer shows it, in pounds and pence, like 129.99. Delivery is recorded separately below."
         inputMode="decimal"
         className="mt-5 max-w-xs"
         defaultValue={value("price")}
         error={errors.price}
+      />
+      <SelectField
+        name="vatBasis"
+        label="VAT basis of the price"
+        hint="Only choose Includes or Excludes VAT when the retailer states it. Shoppers see it next to the price."
+        options={options.vatBases}
+        defaultValue={value("vatBasis")}
+        error={errors.vatBasis}
       />
       <SelectField
         name="stockStatus"
@@ -70,13 +75,55 @@ export function OfferForm({ action, options, defaults, submitLabel }: Props) {
         defaultValue={value("retailerUrl")}
         error={errors.retailerUrl}
       />
-      <CheckboxGroup
-        name="deliveryRegions"
-        legend="Delivery regions"
-        hint="Select every UK nation the retailer delivers this offer to."
-        options={options.deliveryRegions}
-        defaultValues={regions}
-        error={errors.deliveryRegions}
+      <fieldset
+        id="delivery"
+        tabIndex={-1}
+        className="mt-8"
+        aria-describedby={errors.delivery ? "delivery-hint delivery-error" : "delivery-hint"}
+      >
+        <legend className="text-lg font-semibold">Delivery by nation</legend>
+        <p id="delivery-hint" className="mt-1 text-sm text-slate-700">
+          For each UK nation, record what the retailer states. Choose Not known rather than guessing. Enter a delivery
+          charge only where it delivers: 0.00 for free delivery, or leave it empty if the charge isn’t stated. Shoppers
+          only see a delivered total where the charge is known.
+        </p>
+        {errors.delivery && (
+          <p id="delivery-error" className="mt-1 font-semibold text-red-800">
+            <span className="sr-only">Error: </span>
+            {errors.delivery}
+          </p>
+        )}
+        {options.nations.map((nation) => {
+          const stored = defaults.delivery[nation.region];
+          return (
+            <fieldset key={nation.region} className="mt-4 rounded border border-slate-300 p-4">
+              <legend className="px-1 font-semibold">{nation.label}</legend>
+              <RadioGroup
+                name={nation.availabilityName}
+                legend={`Is this offer delivered to ${nation.label}?`}
+                options={options.deliveryAvailabilities}
+                defaultValue={nationValue(nation.availabilityName, stored.availability)}
+                error={errors[nation.availabilityName]}
+              />
+              <TextField
+                name={nation.costName}
+                label={`Delivery charge to ${nation.label} (£)`}
+                inputMode="decimal"
+                className="mt-3 max-w-xs"
+                defaultValue={nationValue(nation.costName, stored.cost)}
+                error={errors[nation.costName]}
+              />
+            </fieldset>
+          );
+        })}
+      </fieldset>
+      <TextAreaField
+        name="deliveryRestrictions"
+        label="Delivery restrictions"
+        hint="Any delivery limits as the retailer states them, e.g. a Highlands and islands surcharge. Shown to shoppers as stated."
+        rows={2}
+        defaultValue={value("deliveryRestrictions")}
+        error={errors.deliveryRestrictions}
       />
       <TextAreaField
         name="purchaseConditions"

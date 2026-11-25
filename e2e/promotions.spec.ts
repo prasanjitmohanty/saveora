@@ -379,7 +379,7 @@ test.describe("Promotions in the editor console", () => {
     await expect(page.getByLabel("Reduction with the code")).toHaveAccessibleDescription(
       /Enter the reduction as an amount like 5.00 or a whole percentage like 10%/,
     );
-    await expect(page.getByLabel("Restriction")).toHaveAccessibleDescription(/Describe which shoppers can use the code/);
+    await expect(page.getByLabel("Restriction", { exact: true })).toHaveAccessibleDescription(/Describe which shoppers can use the code/);
     await expect(page.getByLabel("Coupon source")).toHaveAccessibleDescription(/Enter where the coupon code was stated/);
     await expect(page.getByLabel("Cashback amount")).toHaveAccessibleDescription(/Enter the cashback amount/);
     await expect(page.getByLabel("Cashback source")).toHaveAccessibleDescription(/Enter where the cashback was stated/);
@@ -389,7 +389,7 @@ test.describe("Promotions in the editor console", () => {
     await page.getByLabel("Coupon code").fill("WELCOME5");
     await page.getByLabel("Reduction with the code").fill("5.00");
     await page.getByLabel("Minimum spend (£)").fill("50.00");
-    await page.getByLabel("Restriction").fill("New customers only");
+    await page.getByLabel("Restriction", { exact: true }).fill("New customers only");
     await page.getByLabel("Coupon terms").fill("One use per customer");
     await page.getByLabel("Code ends on").fill(daysFromToday(10));
     await page.getByLabel("Coupon source").fill("Retailer offers page");
@@ -418,7 +418,7 @@ test.describe("Promotions in the editor console", () => {
 
     await page.goto(offerUrl);
     await page.getByLabel("Who can use the code").selectOption({ label: "Every shopper" });
-    await page.getByLabel("Restriction").fill("");
+    await page.getByLabel("Restriction", { exact: true }).fill("");
     await page.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByRole("status")).toContainText("Changes saved");
     const history = page.getByRole("table", { name: "Audit history" }).getByRole("row");

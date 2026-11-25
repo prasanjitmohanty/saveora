@@ -38,7 +38,8 @@
       "voucher_discount": "20.00",
       "voucher_minimum_spend": "300.00",
       "voucher_eligibility": "new customers",
-      "voucher_stackable": "no"
+      "voucher_stackable": "no",
+      "vat_basis": "inc VAT"
     },
     {
       "id": "DM-NIMBUS-HH",
@@ -128,7 +129,11 @@
       ],
       "promotion": null,
       "expires_at": null,
-      "last_updated": "2026-11-24T08:00:00Z"
+      "last_updated": "2026-11-24T08:00:00Z",
+      "vat_basis": "inc VAT",
+      "delivery_costs": {
+        "northern_ireland": "29.99"
+      }
     },
     {
       "id": "DM-CORVID65-KT",
@@ -220,7 +225,8 @@
       ],
       "promotion": null,
       "expires_at": null,
-      "last_updated": "2026-11-24T08:00:00Z"
+      "last_updated": "2026-11-24T08:00:00Z",
+      "delivery_restrictions": "Highlands and islands: delivery charge on request"
     },
     {
       "id": "DM-GRINDER-NG",
@@ -383,7 +389,10 @@
       ],
       "promotion": null,
       "expires_at": null,
-      "last_updated": "2026-11-24T08:00:00Z"
+      "last_updated": "2026-11-24T08:00:00Z",
+      "delivery_excluded_regions": [
+        "scotland"
+      ]
     },
     {
       "id": "DM-BELT-CN",

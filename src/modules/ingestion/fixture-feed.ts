@@ -7,13 +7,19 @@
 //     "records": [{ "id", "advertiser_id", "item_group_id", "gtin", "mpn", "brand",
 //       "title", "description", "image_url", "link", "tracking_link", "size", "colour",
 //       "condition", "category", "price", "was_price", "currency", "availability",
-//       "stock_quantity", "delivery_cost", "delivery_regions", "promotion",
+//       "stock_quantity", "delivery_cost", "delivery_costs", "delivery_regions",
+//       "delivery_excluded_regions", "delivery_restrictions", "vat_basis", "promotion",
 //       "expires_at", "last_updated", "voucher_code", "voucher_discount",
 //       "voucher_minimum_spend", "voucher_eligibility", "voucher_stackable",
 //       "voucher_terms", "voucher_expires_at", "cashback", "cashback_eligibility",
 //       "cashback_redemption", "cashback_expires_at",
 //       "bundle_items": [{ "gtin", "mpn", "brand", "title", "quantity" }] }] }
-// Values are text or numbers; `delivery_regions` is a list or comma-separated text;
+// Values are text or numbers; `delivery_regions` (nations delivered to) and
+// `delivery_excluded_regions` (nations not delivered to) are lists or
+// comma-separated text, and nations in neither stay unknown; `delivery_cost` is
+// one charge for every nation delivered to, `delivery_costs` maps nations to
+// their own charge (e.g. { "northern_ireland": "9.99" }); `delivery_restrictions`
+// is free text kept as stated; `vat_basis` is e.g. "inc VAT" or "ex VAT";
 // `bundle_items` lists what a Bundle includes (each item by GTIN, or brand and MPN).
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -45,6 +51,8 @@ const fieldNames = {
   availability: "availability",
   stock_quantity: "stockQuantity",
   delivery_cost: "deliveryCost",
+  delivery_restrictions: "deliveryRestrictions",
+  vat_basis: "vatBasis",
   promotion: "promotionText",
   expires_at: "offerExpiresAt",
   last_updated: "sourceLastUpdatedAt",
@@ -59,7 +67,10 @@ const fieldNames = {
   cashback_eligibility: "cashbackEligibility",
   cashback_redemption: "cashbackRedemption",
   cashback_expires_at: "cashbackExpiresAt",
-} as const satisfies Record<string, Exclude<keyof SourceRecordFields, "deliveryRegions" | "bundleItems">>;
+} as const satisfies Record<
+  string,
+  Exclude<keyof SourceRecordFields, "deliveryRegions" | "excludedDeliveryRegions" | "deliveryCosts" | "bundleItems">
+>;
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -81,15 +92,26 @@ function readEntry(raw: unknown, position: number): FeedEntry {
     if (value === null) problems.push(`Field “${name}” must be text or a number`);
     else fields[field] = value;
   }
-  const regions = raw.delivery_regions;
-  if (Array.isArray(regions) && regions.every((region) => typeof region === "string")) {
-    fields.deliveryRegions = regions;
-  } else if (typeof regions === "string") {
-    fields.deliveryRegions = regions.split(",");
-  } else if (regions !== undefined && regions !== null) {
-    problems.push("Field “delivery_regions” must be a list of regions or comma-separated text");
+  const regionList = (name: string): string[] | undefined => {
+    const regions = raw[name];
+    let list: string[] | undefined;
+    if (Array.isArray(regions) && regions.every((region) => typeof region === "string")) list = regions;
+    else if (typeof regions === "string") list = regions.split(",");
+    else if (regions !== undefined && regions !== null) {
+      problems.push(`Field “${name}” must be a list of regions or comma-separated text`);
+    }
+    return list?.map((region) => region.trim()).filter(Boolean);
+  };
+  fields.deliveryRegions = regionList("delivery_regions");
+  const excluded = regionList("delivery_excluded_regions");
+  if (excluded) fields.excludedDeliveryRegions = excluded;
+
+  const costs = raw.delivery_costs;
+  if (isObject(costs) && Object.values(costs).every((value) => typeof scalar(value) === "string")) {
+    fields.deliveryCosts = Object.fromEntries(Object.entries(costs).map(([region, value]) => [region, scalar(value)!]));
+  } else if (costs !== undefined && costs !== null) {
+    problems.push(`Field “delivery_costs” must map regions to amounts, like { "scotland": "4.99" }`);
   }
-  fields.deliveryRegions = fields.deliveryRegions?.map((region) => region.trim()).filter(Boolean);
 
   const bundle = raw.bundle_items;
   if (Array.isArray(bundle)) {

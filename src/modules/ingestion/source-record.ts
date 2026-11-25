@@ -6,15 +6,19 @@
 // validation to every source, so ingestion never depends on one network's
 // vocabulary. Field set: docs/research/affiliate-network-diligence.md §6.
 import {
+  deliveryRegionLabels,
   normaliseGtin,
   parsePromotionValue,
   type CouponEligibility,
   type DeliveryRegion,
+  type DeliveryTerms,
   type PromotionValue,
   type Stackability,
   type StockStatus,
+  type VatBasis,
 } from "@/modules/catalog";
 import { parsePounds, type Money } from "@/lib/money";
+import { parseDeliveryRestrictions } from "./delivery-restrictions";
 
 /** One source record as an adapter read it: normalized field names, unvalidated values. */
 export type SourceRecordFields = {
@@ -42,9 +46,21 @@ export type SourceRecordFields = {
   currency?: string;
   availability?: string;
   stockQuantity?: string;
+  /**
+   * One delivery charge for the offer. It applies to every nation the record
+   * delivers to, unless restriction text the normaliser can't read might change it.
+   */
   deliveryCost?: string;
-  /** UK nation names, or GB/UK for all four. */
+  /** Delivery charges for particular nations (nation name → amount); they override `deliveryCost`. */
+  deliveryCosts?: Record<string, string>;
+  /** Nations delivered to: UK nation names, GB (England, Scotland, Wales) or UK (all four). Others stay unknown. */
   deliveryRegions?: string[];
+  /** Nations the source says it doesn't deliver to. */
+  excludedDeliveryRegions?: string[];
+  /** Free-text delivery restrictions, e.g. "Not available in Northern Ireland"; kept as stated. */
+  deliveryRestrictions?: string;
+  /** Whether the price includes VAT, e.g. "inc VAT" or "ex VAT"; not stated when absent. */
+  vatBasis?: string;
   /** Free-text promotion terms; shown as the retailer stated them, never counted as a saving. */
   promotionText?: string;
   /** ISO 8601 date-times. */
@@ -116,8 +132,9 @@ export type SourceRecord = {
   wasPrice: Money | null;
   stockStatus: StockStatus;
   stockQuantity: number | null;
-  deliveryCost: Money | null;
-  deliveryRegions: DeliveryRegion[];
+  /** Availability and known cost per launch nation; nothing the source didn't state is assumed. */
+  delivery: DeliveryTerms;
+  vatBasis: VatBasis;
   promotionText: string | null;
   offerExpiresAt: Date | null;
   sourceLastUpdatedAt: Date | null;
@@ -155,14 +172,43 @@ const availabilityTerms: Record<string, StockStatus> = {
 };
 
 const ALL_NATIONS: DeliveryRegion[] = ["england", "scotland", "wales", "northern_ireland"];
+const GREAT_BRITAIN: DeliveryRegion[] = ["england", "scotland", "wales"];
 const regionTerms: Record<string, DeliveryRegion[]> = {
   england: ["england"],
   scotland: ["scotland"],
   wales: ["wales"],
   northern_ireland: ["northern_ireland"],
-  gb: ALL_NATIONS,
+  gb: GREAT_BRITAIN,
+  great_britain: GREAT_BRITAIN,
   uk: ALL_NATIONS,
   united_kingdom: ALL_NATIONS,
+};
+
+const vatTerms: Record<string, VatBasis> = {
+  inc: "includes",
+  incl: "includes",
+  including: "includes",
+  included: "includes",
+  includes: "includes",
+  inclusive: "includes",
+  inc_vat: "includes",
+  incl_vat: "includes",
+  including_vat: "includes",
+  includes_vat: "includes",
+  vat_included: "includes",
+  ex: "excludes",
+  excl: "excludes",
+  excluding: "excludes",
+  excluded: "excludes",
+  excludes: "excludes",
+  exclusive: "excludes",
+  ex_vat: "excludes",
+  excl_vat: "excludes",
+  excluding_vat: "excludes",
+  excludes_vat: "excludes",
+  vat_excluded: "excludes",
+  plus_vat: "excludes",
+  not_stated: "not_stated",
 };
 
 const everyoneTerms = new Set(["all", "everyone", "all_customers", "all_shoppers", "any_customer", "all_users"]);
@@ -192,6 +238,77 @@ function voucherStackable(value: string | null): Stackability {
   if (["yes", "true", "y", "stackable", "combinable"].includes(key)) return "yes";
   if (["no", "false", "n", "not_stackable", "not_combinable"].includes(key)) return "no";
   return "not_stated";
+}
+
+/**
+ * Each launch nation's delivery availability and known cost. Nations a source
+ * names (or that its restriction text names unambiguously) are delivered to or
+ * not; others stay unknown. Restriction text that names a nation narrows GB/UK
+ * coverage; any other disagreement leaves the nation unknown. A single delivery
+ * cost applies where the record delivers only when no unread restriction text
+ * could change it.
+ */
+function normaliseDelivery(
+  fields: SourceRecordFields,
+  reasons: string[],
+  amount: (value: string | undefined, label: string) => number | null,
+): DeliveryTerms {
+  const nations = (supplied: string[] | undefined) => {
+    const named = new Set<DeliveryRegion>();
+    const broad = new Set<DeliveryRegion>();
+    for (const value of (supplied ?? []).map((region) => region.trim()).filter(Boolean)) {
+      const regions = regionTerms[term(value)];
+      if (!regions) reasons.push(`Delivery region “${value}” is not recognised`);
+      else regions.forEach((region) => (regions.length === 1 ? named : broad).add(region));
+    }
+    return { named, all: new Set([...named, ...broad]) };
+  };
+  const listed = nations(fields.deliveryRegions);
+  const excluded = nations(fields.excludedDeliveryRegions);
+  for (const region of ALL_NATIONS) {
+    if (listed.all.has(region) && excluded.all.has(region)) {
+      reasons.push(`${deliveryRegionLabels[region]} is listed as both delivered to and not delivered to`);
+    }
+  }
+
+  const restrictions = text(fields.deliveryRestrictions);
+  if (restrictions && restrictions.length > 2000) reasons.push("Delivery restrictions are longer than 2000 characters");
+  const stated = restrictions ? parseDeliveryRestrictions(restrictions) : { availability: {}, understood: true };
+
+  const deliversTo: DeliveryRegion[] = [];
+  const doesNotDeliverTo: DeliveryRegion[] = [];
+  for (const region of ALL_NATIONS) {
+    const structured = listed.all.has(region) ? "available" : excluded.all.has(region) ? "unavailable" : null;
+    const fromText = stated.availability[region] ?? null;
+    let availability = structured ?? fromText;
+    if (structured && fromText && structured !== fromText) {
+      const narrowsBroadCoverage = structured === "available" && !listed.named.has(region);
+      availability = narrowsBroadCoverage ? fromText : null;
+    }
+    if (availability === "available") deliversTo.push(region);
+    if (availability === "unavailable") doesNotDeliverTo.push(region);
+  }
+
+  const costs: Partial<Record<DeliveryRegion, number>> = {};
+  const flatCost = amount(fields.deliveryCost, "Delivery cost");
+  if (flatCost !== null && stated.understood) deliversTo.forEach((region) => (costs[region] = flatCost));
+  const perNation: [DeliveryRegion, number | null][] = [];
+  for (const [key, value] of Object.entries(fields.deliveryCosts ?? {})) {
+    const regions = regionTerms[term(key)];
+    if (regions?.length !== 1) {
+      reasons.push(`Delivery cost region “${key}” is not recognised`);
+      continue;
+    }
+    const region = regions[0]!;
+    perNation.push([region, amount(value, `Delivery cost for ${deliveryRegionLabels[region]}`)]);
+  }
+  for (const [region, costMinor] of perNation) {
+    if (!listed.all.has(region)) {
+      const nation = deliveryRegionLabels[region];
+      reasons.push(`Delivery cost for ${nation} is given, but ${nation} isn’t listed as a delivery region`);
+    } else if (costMinor !== null && deliversTo.includes(region)) costs[region] = costMinor;
+  }
+  return { deliversTo, doesNotDeliverTo, costs, restrictions };
 }
 
 const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
@@ -257,7 +374,6 @@ export function normaliseSourceRecord(
   const currentPriceMinor = amount(fields.currentPrice, "Current price");
   if (!text(fields.currentPrice)) reasons.push("Current price is missing");
   const wasPriceMinor = amount(fields.wasPrice, "Was price");
-  const deliveryCostMinor = amount(fields.deliveryCost, "Delivery cost");
 
   const availability = text(fields.availability);
   const stockStatus = availability ? availabilityTerms[term(availability)] : undefined;
@@ -271,12 +387,11 @@ export function normaliseSourceRecord(
     else reasons.push(`Stock quantity “${suppliedQuantity}” is not a whole number`);
   }
 
-  const deliveryRegions = new Set<DeliveryRegion>();
-  for (const supplied of (fields.deliveryRegions ?? []).map((region) => region.trim()).filter(Boolean)) {
-    const regions = regionTerms[term(supplied)];
-    if (regions) regions.forEach((region) => deliveryRegions.add(region));
-    else reasons.push(`Delivery region “${supplied}” is not recognised`);
-  }
+  const delivery = normaliseDelivery(fields, reasons, amount);
+
+  const vatText = text(fields.vatBasis);
+  const vatBasis: VatBasis | undefined = vatText ? vatTerms[term(vatText)] : "not_stated";
+  if (!vatBasis) reasons.push(`VAT basis “${vatText}” is not recognised`);
 
   const url = (value: string | undefined, label: string, httpsOnly: boolean): string | null => {
     const supplied = text(value);
@@ -409,8 +524,8 @@ export function normaliseSourceRecord(
       wasPrice: wasPriceMinor !== null && wasPriceMinor > currentPriceMinor! ? money(wasPriceMinor) : null,
       stockStatus: stockStatus!,
       stockQuantity,
-      deliveryCost: deliveryCostMinor === null ? null : money(deliveryCostMinor),
-      deliveryRegions: ALL_NATIONS.filter((region) => deliveryRegions.has(region)),
+      delivery,
+      vatBasis: vatBasis!,
       promotionText,
       offerExpiresAt,
       sourceLastUpdatedAt,

@@ -33,6 +33,10 @@ describe("parseFixtureFeed", () => {
           stock_quantity: 12,
           delivery_cost: "0.00",
           delivery_regions: "england, wales",
+          delivery_excluded_regions: ["northern ireland"],
+          delivery_costs: { wales: "1.50", england: 0 },
+          delivery_restrictions: "Not available in Northern Ireland",
+          vat_basis: "inc VAT",
           promotion: "Save £20",
           expires_at: "2026-12-31T23:59:00Z",
           last_updated: "2026-11-20T08:00:00Z",
@@ -69,6 +73,10 @@ describe("parseFixtureFeed", () => {
           stockQuantity: "12",
           deliveryCost: "0.00",
           deliveryRegions: ["england", "wales"],
+          excludedDeliveryRegions: ["northern ireland"],
+          deliveryCosts: { wales: "1.50", england: "0" },
+          deliveryRestrictions: "Not available in Northern Ireland",
+          vatBasis: "inc VAT",
           promotionText: "Save £20",
           offerExpiresAt: "2026-12-31T23:59:00Z",
           sourceLastUpdatedAt: "2026-11-20T08:00:00Z",
@@ -78,10 +86,17 @@ describe("parseFixtureFeed", () => {
   });
 
   it("reports structurally broken records without failing the feed", () => {
-    const parsed = parseFixtureFeed(feed(["not a record", { id: "A", price: { amount: 1 } }]));
+    const parsed = parseFixtureFeed(
+      feed(["not a record", { id: "A", price: { amount: 1 } }, { id: "B", delivery_costs: ["3.99"] }]),
+    );
     expect(parsed.entries).toEqual([
       { position: 1, problems: ["Record is not an object"] },
       { position: 2, recordId: "A", problems: ["Field “price” must be text or a number"] },
+      {
+        position: 3,
+        recordId: "B",
+        problems: ["Field “delivery_costs” must map regions to amounts, like { \"scotland\": \"4.99\" }"],
+      },
     ]);
   });
 

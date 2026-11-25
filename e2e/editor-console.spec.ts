@@ -202,7 +202,11 @@ test.describe("Managing Retailer Offers in the editor console", () => {
     await page.getByRole("button", { name: "Publish offer" }).click();
     await expect(page.getByRole("region", { name: "Publication" })).toContainText("Published");
     await page.getByLabel("Price (£)", { exact: true }).fill("84.00");
-    await page.getByRole("group", { name: "Delivery regions" }).getByLabel("Scotland").check();
+    await page
+      .getByRole("group", { name: "Delivery by nation" })
+      .getByRole("group", { name: "Scotland", exact: true })
+      .getByLabel("Delivers here", { exact: true })
+      .check();
     await page.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByRole("status")).toContainText("Changes saved");
 
@@ -212,7 +216,7 @@ test.describe("Managing Retailer Offers in the editor console", () => {
     await expect(rows.nth(1)).toContainText("Updated");
     await expect(rows.nth(1)).toContainText(editor.name);
     await expect(rows.nth(1)).toContainText("Price: £89.50 → £84.00");
-    await expect(rows.nth(1)).toContainText("Delivery regions: England → England, Scotland");
+    await expect(rows.nth(1)).toContainText("Delivers to: England → England, Scotland");
     await expect(rows.nth(2)).toContainText("Published");
     await expect(rows.nth(2)).toContainText("Publication state: Draft → Published");
     await expect(rows.nth(3)).toContainText("Created");

@@ -207,3 +207,9 @@ export function assessOfferPromotions(input: OfferPromotionsInput): OfferPromoti
       : null;
   return { coupon, cashback, statedTerms: input.statedTerms?.trim() || null, combinedSaving };
 }
+
+/** The price with a Coupon Code, only when the coupon rules count its saving (e.g. for a delivered total). */
+export function priceWithCountedCoupon(promotions: OfferPromotions): { code: string; price: Money } | null {
+  const { coupon } = promotions;
+  return coupon?.saving ? { code: coupon.terms.code, price: coupon.saving.priceWithCode } : null;
+}

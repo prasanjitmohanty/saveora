@@ -134,30 +134,30 @@ export function SelectField({
   );
 }
 
-/** Checkboxes grouped in a fieldset; the first box carries the group's id for error links. */
-export function CheckboxGroup({
+/** Radio buttons grouped in a fieldset; the first button carries the group's id for error links. */
+export function RadioGroup({
   name,
   legend,
   hint,
   error,
   options,
-  defaultValues,
-}: Omit<Described, "label"> & { legend: ReactNode; options: Option[]; defaultValues: string[] }) {
+  defaultValue,
+}: Omit<Described, "label"> & { legend: ReactNode; options: Option[]; defaultValue: string }) {
   return (
-    <fieldset className="mt-5" aria-describedby={describedBy(name, hint, error)}>
+    <fieldset className="mt-3" aria-describedby={describedBy(name, hint, error)}>
       <legend className="font-semibold">{legend}</legend>
       <HintAndError name={name} hint={hint} error={error} />
-      <div className="mt-2 space-y-2">
+      <div className="mt-1 flex flex-wrap gap-x-6 gap-y-1">
         {options.map((option, index) => {
           const id = index === 0 ? name : `${name}-${option.value}`;
           return (
             <div key={option.value} className="flex items-center gap-3">
               <input
                 id={id}
-                type="checkbox"
+                type="radio"
                 name={name}
                 value={option.value}
-                defaultChecked={defaultValues.includes(option.value)}
+                defaultChecked={defaultValue === option.value}
                 className="size-6 accent-brand-700"
               />
               <label htmlFor={id} className="py-1">

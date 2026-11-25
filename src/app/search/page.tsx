@@ -29,7 +29,7 @@ export default async function SearchPage({ searchParams }: Props) {
     <>
       <h1 className="text-3xl font-bold tracking-tight">{heading(params.form.q)}</h1>
       <div className="mt-4">
-        <SearchForm defaultValue={params.form.q} />
+        <SearchForm defaultValue={params.form.q} region={params.form.region} />
       </div>
       <DiscoveryFilters
         path="/search"

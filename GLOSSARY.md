@@ -65,7 +65,11 @@ How consistently a retailer's **Retailer Offers** pass the platform's checks: th
 A node in the platform's controlled taxonomy (for example Technology › Phones) that organises **Products**; partner category labels are mapped into it rather than shown directly.
 
 **Delivery Region**:
-One of the four UK nations (England, Scotland, Wales, Northern Ireland) to which a **Retailer Offer** can be delivered.
+One of the four UK nations (England, Scotland, Wales, Northern Ireland) to which a **Retailer Offer** can be delivered. For each, an offer's source states that it delivers there, that it doesn't, or nothing (unknown); unknown is never treated as either.
+_Avoid_: Location (the platform never infers where a shopper is)
+
+**Delivered Total**:
+A **Retailer Offer**'s item price (or its price with a counted **Coupon Code**) plus its delivery charge to the **Delivery Region** a shopper chose. Shown only when the offer is known to deliver there and the charge is stated; it never affects **Deal** status, **Verified Saving** or ranking.
 
 **Editor**:
 A staff member authorised to create, correct, and publish **Products** and **Retailer Offers**. Only Editors can publish; shoppers cannot submit offers.

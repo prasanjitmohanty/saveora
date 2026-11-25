@@ -2,9 +2,17 @@ import { asc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { assertValidMoney, type Money } from "@/lib/money";
 import type { OfferPricing } from "./deals";
+import {
+  assessRegionalOffer,
+  availabilityOrder,
+  offerDelivery,
+  type OfferDelivery,
+  type RegionalOffer,
+  type VatBasis,
+} from "./delivery";
 import { listBundleContents, listBundlesIncluding, type BundleItemView, type BundleSummary } from "./bundles";
 import { assessOffers, parentCategories, selectShopperVisibleOffers } from "./pricing";
-import { assessOfferPromotions, type OfferPromotions } from "./promotions";
+import { assessOfferPromotions, priceWithCountedCoupon, type OfferPromotions } from "./promotions";
 import { checkRetailerUrl } from "./rules";
 import {
   categories,
@@ -72,15 +80,20 @@ export type RetailerOfferView = {
   id: string;
   retailer: { slug: string; name: string };
   price: Money;
+  /** Whether the price includes VAT; `not_stated` unless the source said. */
+  vatBasis: VatBasis;
   stockStatus: StockStatus;
   lastCheckedAt: Date;
-  deliveryRegions: DeliveryRegion[];
+  /** Availability and known delivery cost per launch nation, and the source's stated restrictions. */
+  delivery: OfferDelivery;
   /** Null when the offer has no retailer URL on an approved domain. */
   link: RetailerLink | null;
   /** Freshness of the current price, its verified saving and whether it is a Deal. */
   pricing: OfferPricing;
   /** Coupon, cashback and stated terms, and whether a coupon's saving counts; never part of `pricing` or Deal status. */
   promotions: OfferPromotions;
+  /** Delivery to the shopper's chosen nation, with a delivered total only when it is known; null without a choice. */
+  regional: RegionalOffer | null;
 };
 
 export type ProductPage = {
@@ -89,6 +102,9 @@ export type ProductPage = {
   /**
    * Published, unexpired Retailer Offers ordered by current price, cheapest
    * first (then retailer name); affiliate status never changes the order.
+   * With a chosen nation, offers that deliver there come first, then those
+   * whose delivery there isn't confirmed, then those that don't deliver there
+   * (each still by price). Delivered totals never change the order.
    */
   offers: RetailerOfferView[];
   /** What the Product includes when it is a Bundle; null otherwise. */
@@ -189,8 +205,15 @@ export async function listProducts(): Promise<ProductSummary[]> {
     .orderBy(asc(products.brand), asc(products.name), asc(products.slug));
 }
 
+export type ProductPageOptions = {
+  /** The shopper's chosen delivery nation, if any; never inferred. */
+  region?: DeliveryRegion;
+  now?: Date;
+};
+
 /** The public Product page data at `now`, or null when no Product has the slug. */
-export async function getProductPage(slug: string, now: Date = new Date()): Promise<ProductPage | null> {
+export async function getProductPage(slug: string, options: ProductPageOptions = {}): Promise<ProductPage | null> {
+  const now = options.now ?? new Date();
   const db = getDb();
   const [product] = await db
     .select({
@@ -226,6 +249,10 @@ export async function getProductPage(slug: string, now: Date = new Date()): Prom
             retailerUrl: retailerOffers.retailerUrl,
             affiliateUrl: retailerOffers.affiliateUrl,
             deliveryRegions: retailerOffers.deliveryRegions,
+            nonDeliveryRegions: retailerOffers.nonDeliveryRegions,
+            deliveryCosts: retailerOffers.deliveryCosts,
+            deliveryRestrictions: retailerOffers.deliveryRestrictions,
+            vatBasis: retailerOffers.vatBasis,
             approvedDomains: retailers.approvedDomains,
             coupon: retailerOffers.coupon,
             cashback: retailerOffers.cashback,
@@ -258,37 +285,60 @@ export async function getProductPage(slug: string, now: Date = new Date()): Prom
         : null,
     bundleContents: contents.get(productId) ?? null,
     includedInBundles,
-    offers: offerRows.map((row) => {
+    offers: sortForRegion(offerRows.map((row) => {
       const extra = linkRows.get(row.id)!;
       const url = extra.retailerUrl?.trim();
       const currency = row.currency as Money["currency"];
       const price: Money = { amountMinor: row.priceMinor, currency };
       const offerPricing = pricing.get(row.id)!;
+      const delivery = offerDelivery({
+        deliversTo: extra.deliveryRegions,
+        doesNotDeliverTo: extra.nonDeliveryRegions,
+        costs: extra.deliveryCosts,
+        restrictions: extra.deliveryRestrictions,
+      });
+      const promotions = assessOfferPromotions({
+        coupon: extra.coupon,
+        cashback: extra.cashback,
+        statedTerms: extra.purchaseConditions,
+        lastCheckedAt: row.lastCheckedAt,
+        price,
+        pricing: offerPricing,
+        comparisonPrice: row.comparisonPriceMinor === null ? null : { amountMinor: row.comparisonPriceMinor, currency },
+        now,
+      });
       return {
         id: row.id,
         retailer: { slug: row.retailerSlug, name: row.retailerName },
         price,
+        vatBasis: extra.vatBasis,
         stockStatus: row.stockStatus,
         lastCheckedAt: row.lastCheckedAt,
-        deliveryRegions: extra.deliveryRegions,
+        delivery,
         link:
           url && checkRetailerUrl(url, extra.approvedDomains) === "ok"
             ? { url, affiliate: Boolean(extra.affiliateUrl?.trim()) }
             : null,
         pricing: offerPricing,
-        promotions: assessOfferPromotions({
-          coupon: extra.coupon,
-          cashback: extra.cashback,
-          statedTerms: extra.purchaseConditions,
-          lastCheckedAt: row.lastCheckedAt,
-          price,
-          pricing: offerPricing,
-          comparisonPrice: row.comparisonPriceMinor === null ? null : { amountMinor: row.comparisonPriceMinor, currency },
-          now,
-        }),
+        promotions,
+        regional: options.region
+          ? assessRegionalOffer({ delivery, region: options.region, price, priceWithCode: priceWithCountedCoupon(promotions) })
+          : null,
       };
-    }),
+    })),
   };
+}
+
+/** Stable: keeps the price order within offers that deliver, aren't confirmed, or don't deliver to the chosen nation. */
+function sortForRegion(offers: RetailerOfferView[]): RetailerOfferView[] {
+  return offers
+    .map((offer, index) => ({ offer, index }))
+    .sort(
+      (a, b) =>
+        (a.offer.regional ? availabilityOrder[a.offer.regional.availability] : 0) -
+          (b.offer.regional ? availabilityOrder[b.offer.regional.availability] : 0) || a.index - b.index,
+    )
+    .map(({ offer }) => offer);
 }
 
 /** Shopper-facing name of a Product, e.g. "Lumio Aero Wireless Headphones". */

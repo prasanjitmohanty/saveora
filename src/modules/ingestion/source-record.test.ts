@@ -71,8 +71,13 @@ describe("normaliseSourceRecord", () => {
         wasPrice: { amountMinor: 9999, currency: "GBP" },
         stockStatus: "in_stock",
         stockQuantity: 12,
-        deliveryCost: { amountMinor: 350, currency: "GBP" },
-        deliveryRegions: ["england", "wales"],
+        delivery: {
+          deliversTo: ["england", "wales"],
+          doesNotDeliverTo: [],
+          costs: { england: 350, wales: 350 },
+          restrictions: null,
+        },
+        vatBasis: "not_stated",
         promotionText: "Save £20 until 31 December",
         offerExpiresAt: new Date("2026-12-31T23:59:00Z"),
         sourceLastUpdatedAt: new Date("2026-11-20T08:00:00Z"),
@@ -141,8 +146,12 @@ describe("normaliseSourceRecord", () => {
     expect(status("limited availability")).toBe("low_stock");
     expect(status("backorder")).toBe("preorder");
 
-    const regions = normaliseSourceRecord(fields({ deliveryRegions: ["GB"] }), feed);
-    expect(regions.ok && regions.record.deliveryRegions).toEqual(["england", "scotland", "wales", "northern_ireland"]);
+    const regions = (deliveryRegions: string[]) => {
+      const result = normaliseSourceRecord(fields({ deliveryRegions }), feed);
+      return result.ok && result.record.delivery.deliversTo;
+    };
+    expect(regions(["UK"])).toEqual(["england", "scotland", "wales", "northern_ireland"]);
+    expect(regions(["Great Britain"])).toEqual(["england", "scotland", "wales"]);
   });
 
   it("keeps GTINs in their normalised form and accepts an MPN without a GTIN", () => {
@@ -205,5 +214,115 @@ describe("normaliseSourceRecord", () => {
     expect(reasons(normaliseSourceRecord(fields({ bundleItems: [{ gtin: "5012345678931" }] }), feed))).toEqual([
       "A Bundle must include more than one item",
     ]);
+  });
+
+  describe("delivery and VAT", () => {
+    const delivery = (overrides: Partial<SourceRecordFields>) => {
+      const result = normaliseSourceRecord(fields(overrides), feed);
+      return result.ok ? result.record.delivery : reasons(result);
+    };
+
+    it("leaves nations a source doesn't mention unknown, with no cost", () => {
+      expect(delivery({ deliveryRegions: ["england"], deliveryCost: "2.99" })).toEqual({
+        deliversTo: ["england"],
+        doesNotDeliverTo: [],
+        costs: { england: 299 },
+        restrictions: null,
+      });
+      expect(delivery({ deliveryRegions: undefined, deliveryCost: "2.99" })).toEqual({
+        deliversTo: [],
+        doesNotDeliverTo: [],
+        costs: {},
+        restrictions: null,
+      });
+    });
+
+    it("records excluded nations and per-nation costs, which override a single delivery cost", () => {
+      expect(
+        delivery({
+          deliveryRegions: ["UK"],
+          excludedDeliveryRegions: [],
+          deliveryCost: "0",
+          deliveryCosts: { "Northern Ireland": "9.99" },
+        }),
+      ).toEqual({
+        deliversTo: ["england", "scotland", "wales", "northern_ireland"],
+        doesNotDeliverTo: [],
+        costs: { england: 0, scotland: 0, wales: 0, northern_ireland: 999 },
+        restrictions: null,
+      });
+      expect(
+        delivery({ deliveryRegions: ["england", "wales"], excludedDeliveryRegions: ["scotland"], deliveryCosts: { wales: "4.50" } }),
+      ).toEqual({ deliversTo: ["england", "wales"], doesNotDeliverTo: ["scotland"], costs: { wales: 450 }, restrictions: null });
+    });
+
+    it("keeps restriction text, reading only what it states unambiguously; it narrows UK-wide delivery", () => {
+      expect(
+        delivery({ deliveryRegions: ["UK"], deliveryCost: "3.99", deliveryRestrictions: "Not available in Northern Ireland" }),
+      ).toEqual({
+        deliversTo: ["england", "scotland", "wales"],
+        doesNotDeliverTo: ["northern_ireland"],
+        costs: { england: 399, scotland: 399, wales: 399 },
+        restrictions: "Not available in Northern Ireland",
+      });
+      expect(delivery({ deliveryRegions: [], deliveryRestrictions: "England and Wales only" })).toMatchObject({
+        deliversTo: ["england", "wales"],
+        doesNotDeliverTo: ["scotland", "northern_ireland"],
+      });
+    });
+
+    it("doesn't apply a single delivery cost when restriction text it can't read may change it", () => {
+      expect(
+        delivery({
+          deliveryRegions: ["UK"],
+          deliveryCost: "3.99",
+          deliveryCosts: { wales: "3.99" },
+          deliveryRestrictions: "Surcharge for Highlands and Islands",
+        }),
+      ).toEqual({
+        deliversTo: ["england", "scotland", "wales", "northern_ireland"],
+        doesNotDeliverTo: [],
+        costs: { wales: 399 },
+        restrictions: "Surcharge for Highlands and Islands",
+      });
+    });
+
+    it("treats a nation the text contradicts as unknown", () => {
+      expect(
+        delivery({ deliveryRegions: ["england", "scotland"], deliveryCost: "1.00", deliveryRestrictions: "England only" }),
+      ).toEqual({
+        deliversTo: ["england"],
+        doesNotDeliverTo: ["wales", "northern_ireland"],
+        costs: { england: 100 },
+        restrictions: "England only",
+      });
+    });
+
+    it("rejects delivery data that contradicts itself or can't be read", () => {
+      expect(
+        delivery({
+          deliveryRegions: ["england", "scotland"],
+          excludedDeliveryRegions: ["Scotland", "Jersey"],
+          deliveryCosts: { wales: "2.00", england: "free" },
+        }),
+      ).toEqual([
+        "Delivery region “Jersey” is not recognised",
+        "Scotland is listed as both delivered to and not delivered to",
+        "Delivery cost for England “free” is not an amount like 129.99",
+        "Delivery cost for Wales is given, but Wales isn’t listed as a delivery region",
+      ]);
+    });
+
+    it("keeps the VAT basis only when the source states it", () => {
+      const vat = (vatBasis: string | undefined) => {
+        const result = normaliseSourceRecord(fields({ vatBasis }), feed);
+        return result.ok ? result.record.vatBasis : reasons(result);
+      };
+      expect(vat("inc VAT")).toBe("includes");
+      expect(vat("Including")).toBe("includes");
+      expect(vat("ex vat")).toBe("excludes");
+      expect(vat(undefined)).toBe("not_stated");
+      expect(vat("sometimes")).toEqual(["VAT basis “sometimes” is not recognised"]);
+    });
   });
 });

@@ -6,8 +6,9 @@ import { and, asc, count, desc, eq, ne, sql } from "drizzle-orm";
 import { getDb, type Database, type DbExecutor } from "@/db/client";
 import { isCalendarDate, londonDate, londonLocalToInstant } from "@/lib/london-time";
 import { parsePounds } from "@/lib/money";
+import { vatBases, type VatBasis } from "./delivery";
 import { recordPriceObservation } from "./observations";
-import { penceToPounds, toLondonLocalInput } from "./presentation";
+import { deliveryRegionLabels, penceToPounds, toLondonLocalInput } from "./presentation";
 import {
   parsePromotionValue,
   stackabilities,
@@ -612,14 +613,34 @@ export async function listProductsForConsole(): Promise<ConsoleProductSummary[]>
 // ---------------------------------------------------------------------------
 // Retailer Offers
 
+/** How a nation's delivery is entered: `available`, `unavailable` or `unknown`, and a charge in pounds ("" = not stated). */
+export type NationDeliveryDraft = { availability: string; cost: string };
+
+const deliveryAvailabilities = ["available", "unavailable", "unknown"] as const;
+
+const nationFieldKeys: Record<DeliveryRegion, string> = {
+  england: "England",
+  scotland: "Scotland",
+  wales: "Wales",
+  northern_ireland: "NorthernIreland",
+};
+
+/** Form field names for a nation's delivery, e.g. `deliveryWales` and `deliveryCostWales`. */
+export function deliveryFieldNames(region: DeliveryRegion): { availability: string; cost: string } {
+  return { availability: `delivery${nationFieldKeys[region]}`, cost: `deliveryCost${nationFieldKeys[region]}` };
+}
+
 /** Retailer Offer form input as submitted by an editor. */
 export type OfferDraft = {
   retailerSlug: string;
   /** Pounds, e.g. "129.99". */
   price: string;
+  /** `includes`, `excludes` or `not_stated`. */
+  vatBasis: string;
   stockStatus: string;
   retailerUrl: string;
-  deliveryRegions: string[];
+  delivery: Record<DeliveryRegion, NationDeliveryDraft>;
+  deliveryRestrictions: string;
   purchaseConditions: string;
   sourceDetails: string;
   /** London calendar dates, `YYYY-MM-DD`. */
@@ -653,9 +674,14 @@ export function blankOfferDraft(): OfferDraft {
   return {
     retailerSlug: "",
     price: "",
+    vatBasis: "not_stated",
     stockStatus: "",
     retailerUrl: "",
-    deliveryRegions: [],
+    delivery: Object.fromEntries(deliveryRegions.map((region) => [region, { availability: "unknown", cost: "" }])) as Record<
+      DeliveryRegion,
+      NationDeliveryDraft
+    >,
+    deliveryRestrictions: "",
     purchaseConditions: "",
     sourceDetails: "",
     expiresOn: "",
@@ -683,9 +709,15 @@ export function blankOfferDraft(): OfferDraft {
 export const offerFieldOrder = [
   "retailer",
   "price",
+  "vatBasis",
   "stockStatus",
   "retailerUrl",
-  "deliveryRegions",
+  "delivery",
+  ...deliveryRegions.flatMap((region) => {
+    const names = deliveryFieldNames(region);
+    return [names.availability, names.cost];
+  }),
+  "deliveryRestrictions",
   "purchaseConditions",
   "sourceDetails",
   "expiresOn",
@@ -707,15 +739,19 @@ export const offerFieldOrder = [
   "cashbackRedemption",
   "cashbackExpiresOn",
   "cashbackSource",
-] as const;
+];
 
 type OfferValues = {
   retailerId: string;
   retailerName: string;
   priceMinor: number;
+  vatBasis: VatBasis;
   stockStatus: StockStatus;
   retailerUrl: string;
   deliveryRegions: DeliveryRegion[];
+  nonDeliveryRegions: DeliveryRegion[];
+  deliveryCosts: Partial<Record<DeliveryRegion, number>>;
+  deliveryRestrictions: string | null;
   purchaseConditions: string | null;
   sourceDetails: string;
   expiresOn: string | null;
@@ -733,7 +769,9 @@ function tooLong(value: string, max: number, label: string): string | undefined 
 
 /**
  * The manual offer publication rules: a known retailer and an https URL on
- * its approved domain, a price, stock status and delivery regions, a source,
+ * its approved domain, a price, stock status, at least one nation it is
+ * delivered to (others are stated as not delivered to, or unknown; a charge
+ * only where it delivers), a source,
  * an expiry or recheck date that hasn't passed, and — for any comparison
  * ("was") price — its source, observation time and the promotion terms.
  */
@@ -772,8 +810,10 @@ export async function validateOfferDraft(
     }
   }
 
-  const regions = deliveryRegions.filter((region) => draft.deliveryRegions.includes(region));
-  if (regions.length === 0) errors.deliveryRegions = "Select at least one delivery region";
+  const vatBasis = vatBases.find((basis) => basis === (draft.vatBasis || "not_stated"));
+  if (!vatBasis) errors.vatBasis = "Select whether the price includes VAT, or Not stated";
+
+  const delivery = validateDelivery(draft, errors);
 
   const purchaseConditions = draft.purchaseConditions.trim() || null;
   const conditionsTooLong = tooLong(purchaseConditions ?? "", 2000, "Purchase conditions and promotion terms");
@@ -834,9 +874,10 @@ export async function validateOfferDraft(
       retailerId: retailer!.id,
       retailerName: retailer!.name,
       priceMinor: priceMinor!,
+      vatBasis: vatBasis!,
       stockStatus: stockStatus!,
       retailerUrl,
-      deliveryRegions: regions,
+      ...delivery,
       purchaseConditions,
       sourceDetails,
       expiresOn: dates.expiresOn || null,
@@ -846,6 +887,44 @@ export async function validateOfferDraft(
       comparisonPriceObservedAt,
     },
   };
+}
+
+/**
+ * Delivery as the Editor recorded it for each nation: delivered to, not
+ * delivered to, or not known; a charge (0 = free) only where it is delivered,
+ * left empty when not stated. At least one nation must be delivered to.
+ */
+function validateDelivery(
+  draft: OfferDraft,
+  errors: FieldErrors,
+): Pick<OfferValues, "deliveryRegions" | "nonDeliveryRegions" | "deliveryCosts" | "deliveryRestrictions"> {
+  const deliveryRegionsStated: DeliveryRegion[] = [];
+  const nonDeliveryRegions: DeliveryRegion[] = [];
+  const deliveryCosts: Partial<Record<DeliveryRegion, number>> = {};
+  for (const region of deliveryRegions) {
+    const names = deliveryFieldNames(region);
+    const nation = deliveryRegionLabels[region];
+    const entry = draft.delivery[region] ?? { availability: "", cost: "" };
+    const availability = deliveryAvailabilities.find((value) => value === entry.availability);
+    if (!availability) errors[names.availability] = `Choose whether the offer is delivered to ${nation}`;
+    if (availability === "available") deliveryRegionsStated.push(region);
+    if (availability === "unavailable") nonDeliveryRegions.push(region);
+    const cost = entry.cost.trim();
+    if (!cost) continue;
+    const costMinor = parsePounds(cost);
+    if (costMinor === null) {
+      errors[names.cost] = `Enter the delivery charge to ${nation} in pounds and pence, like 3.99, or leave it empty`;
+    } else if (availability !== "available") {
+      errors[names.cost] = `Remove the delivery charge to ${nation}, or choose Delivers here`;
+    } else deliveryCosts[region] = costMinor;
+  }
+  if (!deliveryRegionsStated.length) {
+    errors.delivery = "Choose Delivers here for at least one nation the offer is delivered to";
+  }
+  const deliveryRestrictions = draft.deliveryRestrictions.trim() || null;
+  const restrictionsTooLong = tooLong(deliveryRestrictions ?? "", 2000, "Delivery restrictions");
+  if (restrictionsTooLong) errors.deliveryRestrictions = restrictionsTooLong;
+  return { deliveryRegions: deliveryRegionsStated, nonDeliveryRegions, deliveryCosts, deliveryRestrictions };
 }
 
 const AMOUNT_OR_PERCENT = "an amount like 5.00 or a whole percentage like 10%";
@@ -947,9 +1026,13 @@ function offerColumns(values: OfferValues) {
 type AuditedOfferFields = Pick<
   typeof retailerOffers.$inferSelect,
   | "priceMinor"
+  | "vatBasis"
   | "stockStatus"
   | "retailerUrl"
   | "deliveryRegions"
+  | "nonDeliveryRegions"
+  | "deliveryCosts"
+  | "deliveryRestrictions"
   | "purchaseConditions"
   | "sourceDetails"
   | "expiresOn"
@@ -966,9 +1049,13 @@ function offerAuditValues(values: AuditedOfferFields) {
   return {
     retailer: values.retailerName,
     priceMinor: values.priceMinor,
+    vatBasis: values.vatBasis,
     stockStatus: values.stockStatus,
     retailerUrl: values.retailerUrl,
     deliveryRegions: values.deliveryRegions,
+    nonDeliveryRegions: values.nonDeliveryRegions,
+    deliveryCosts: values.deliveryCosts,
+    deliveryRestrictions: values.deliveryRestrictions,
     purchaseConditions: values.purchaseConditions,
     sourceDetails: values.sourceDetails,
     expiresOn: values.expiresOn,
@@ -1060,9 +1147,10 @@ export function storedOfferDraft(offer: StoredOffer): OfferDraft {
   return {
     retailerSlug: offer.retailerSlug,
     price: penceToPounds(offer.priceMinor),
+    vatBasis: offer.vatBasis,
     stockStatus: offer.stockStatus,
     retailerUrl: offer.retailerUrl ?? "",
-    deliveryRegions: offer.deliveryRegions,
+    ...deliveryDraft(offer),
     purchaseConditions: offer.purchaseConditions ?? "",
     sourceDetails: offer.sourceDetails ?? "",
     expiresOn: offer.expiresOn ?? "",
@@ -1073,6 +1161,25 @@ export function storedOfferDraft(offer: StoredOffer): OfferDraft {
     ...couponDraft(offer.coupon),
     ...cashbackDraft(offer.cashback),
   };
+}
+
+/** Stored delivery terms in form shape (shared with imports, which pass the same publication rules). */
+export function deliveryDraft(
+  offer: Pick<StoredOffer, "deliveryRegions" | "nonDeliveryRegions" | "deliveryCosts" | "deliveryRestrictions">,
+): Pick<OfferDraft, "delivery" | "deliveryRestrictions"> {
+  const delivery = {} as Record<DeliveryRegion, NationDeliveryDraft>;
+  for (const region of deliveryRegions) {
+    const cost = offer.deliveryCosts[region];
+    delivery[region] = {
+      availability: offer.deliveryRegions.includes(region)
+        ? "available"
+        : offer.nonDeliveryRegions.includes(region)
+          ? "unavailable"
+          : "unknown",
+      cost: typeof cost === "number" ? penceToPounds(cost) : "",
+    };
+  }
+  return { delivery, deliveryRestrictions: offer.deliveryRestrictions ?? "" };
 }
 
 function promotionValueInput(value: PromotionValue | null): string {

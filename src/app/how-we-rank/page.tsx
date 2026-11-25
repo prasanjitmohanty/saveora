@@ -60,6 +60,14 @@ export default async function HowWeRankPage() {
       <p className="mt-4">
         You can also sort by newest Deals or by biggest verified saving. We don’t personalise the order.
       </p>
+
+      <h2 className="mt-8 text-xl font-semibold">Delivery to your nation</h2>
+      <p className="mt-2">
+        We don’t detect your location. If you choose England, Scotland, Wales or Northern Ireland, we list only Deals
+        whose retailer confirms delivery there, and show a delivered total (the item price plus the delivery charge) when
+        the retailer states that charge. Delivery charges never change whether an offer is a Deal, its saving, or the
+        order. Your choice is kept only in the page’s web address, not in a cookie.
+      </p>
     </article>
   );
 }

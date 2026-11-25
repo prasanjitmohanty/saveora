@@ -17,6 +17,7 @@ import {
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import type { CashbackTerms, CouponTerms } from "./promotions";
+import { vatBases } from "./vat";
 
 export const stockStatuses = ["in_stock", "low_stock", "out_of_stock", "preorder", "unknown"] as const;
 export type StockStatus = (typeof stockStatuses)[number];
@@ -40,6 +41,8 @@ export const deliveryRegions = ["england", "scotland", "wales", "northern_irelan
 export type DeliveryRegion = (typeof deliveryRegions)[number];
 
 export const deliveryRegionEnum = pgEnum("delivery_region", deliveryRegions);
+
+export const vatBasisEnum = pgEnum("vat_basis", vatBases);
 
 /** PostgreSQL full-text search document. */
 const tsvector = customType<{ data: string }>({
@@ -179,7 +182,25 @@ export const retailerOffers = pgTable(
     publicationState: publicationStateEnum("publication_state").notNull().default("draft"),
     retailerUrl: text("retailer_url"),
     purchaseConditions: text("purchase_conditions"),
+    /**
+     * Delivery per launch nation (see ./delivery.ts): nations the source says
+     * the offer is delivered to, nations it says it isn't; any other nation is
+     * unknown. Never inferred from missing data.
+     */
     deliveryRegions: deliveryRegionEnum("delivery_regions").array().notNull().default(sql`'{}'::delivery_region[]`),
+    nonDeliveryRegions: deliveryRegionEnum("non_delivery_regions")
+      .array()
+      .notNull()
+      .default(sql`'{}'::delivery_region[]`),
+    /** Known delivery cost in pence (0 = free) by nation, only for nations in `deliveryRegions`; absent = unknown. */
+    deliveryCosts: jsonb("delivery_costs")
+      .$type<Partial<Record<DeliveryRegion, number>>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    /** Delivery restrictions and limits as the source stated them. */
+    deliveryRestrictions: text("delivery_restrictions"),
+    /** Whether the price includes VAT, only as the source stated it. */
+    vatBasis: vatBasisEnum("vat_basis").notNull().default("not_stated"),
     /** Who or where a manually entered offer came from. */
     sourceDetails: text("source_details"),
     expiresOn: date("expires_on", { mode: "string" }),
@@ -199,7 +220,6 @@ export const retailerOffers = pgTable(
     publicationHoldReasons: text("publication_hold_reasons").array().notNull().default(sql`'{}'::text[]`),
     /** Network tracking link for an imported offer (the Affiliate Link target). */
     affiliateUrl: text("affiliate_url"),
-    deliveryCostMinor: integer("delivery_cost_minor"),
     /** A Coupon Code shoppers can apply, with its terms as its source stated them (see ./promotions.ts). */
     coupon: jsonb("coupon").$type<CouponTerms>(),
     /** Retailer Cashback with its terms as its source stated them; never taken off the price. */
@@ -224,9 +244,10 @@ export const retailerOffers = pgTable(
     check("retailer_offers_price_minor_non_negative", sql`${table.priceMinor} >= 0`),
     check("retailer_offers_currency_gbp", sql`${table.currency} = 'GBP'`),
     check(
-      "retailer_offers_delivery_cost_non_negative",
-      sql`${table.deliveryCostMinor} is null or ${table.deliveryCostMinor} >= 0`,
+      "retailer_offers_delivery_regions_disjoint",
+      sql`not (${table.deliveryRegions} && ${table.nonDeliveryRegions})`,
     ),
+    check("retailer_offers_delivery_costs_object", sql`jsonb_typeof(${table.deliveryCosts}) = 'object'`),
     check(
       "retailer_offers_comparison_price_evidenced",
       sql`${table.comparisonPriceMinor} is null or (${table.comparisonPriceMinor} >= 0 and ${table.comparisonPriceSource} is not null and ${table.comparisonPriceObservedAt} is not null and ${table.comparisonPriceOrigin} is not null)`,

@@ -8,11 +8,15 @@ import {
   confirmOfferMatch,
   createManualOffer,
   createProduct,
+  deliveryFieldNames,
+  deliveryRegions,
   flagOfferMatchForReview,
   publishOffer,
   unpublishOffer,
   updateProduct,
   updateRetailerOffer,
+  type DeliveryRegion,
+  type NationDeliveryDraft,
   type OfferDraft,
   type ProductDraft,
   type ProductReference,
@@ -33,13 +37,24 @@ function productDraft(formData: FormData): ProductDraft {
   };
 }
 
+function deliveryDraft(formData: FormData): Record<DeliveryRegion, NationDeliveryDraft> {
+  const delivery = {} as Record<DeliveryRegion, NationDeliveryDraft>;
+  for (const region of deliveryRegions) {
+    const names = deliveryFieldNames(region);
+    delivery[region] = { availability: stringValue(formData, names.availability), cost: stringValue(formData, names.cost) };
+  }
+  return delivery;
+}
+
 function offerDraft(formData: FormData): OfferDraft {
   return {
     retailerSlug: stringValue(formData, "retailer"),
     price: stringValue(formData, "price"),
+    vatBasis: stringValue(formData, "vatBasis"),
     stockStatus: stringValue(formData, "stockStatus"),
     retailerUrl: stringValue(formData, "retailerUrl"),
-    deliveryRegions: formData.getAll("deliveryRegions").filter((value) => typeof value === "string"),
+    delivery: deliveryDraft(formData),
+    deliveryRestrictions: stringValue(formData, "deliveryRestrictions"),
     purchaseConditions: stringValue(formData, "purchaseConditions"),
     sourceDetails: stringValue(formData, "sourceDetails"),
     expiresOn: stringValue(formData, "expiresOn"),

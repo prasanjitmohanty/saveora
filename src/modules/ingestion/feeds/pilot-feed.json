@@ -32,7 +32,8 @@
       ],
       "promotion": "Save £20 until 31 December 2026",
       "expires_at": null,
-      "last_updated": "2026-11-20T08:00:00Z"
+      "last_updated": "2026-11-20T08:00:00Z",
+      "vat_basis": "inc VAT"
     },
     {
       "id": "HH-88213",
@@ -59,7 +60,9 @@
       "delivery_regions": "GB",
       "promotion": null,
       "expires_at": null,
-      "last_updated": "2026-11-20T07:45:00Z"
+      "last_updated": "2026-11-20T07:45:00Z",
+      "vat_basis": "inc VAT",
+      "delivery_restrictions": "Not available in Northern Ireland"
     },
     {
       "id": "HH-90410",
@@ -116,7 +119,10 @@
       "delivery_regions": "england,scotland,wales,northern_ireland",
       "promotion": null,
       "expires_at": null,
-      "last_updated": "2026-11-20T06:10:00Z"
+      "last_updated": "2026-11-20T06:10:00Z",
+      "delivery_costs": {
+        "northern_ireland": "9.95"
+      }
     },
     {
       "id": "KT-SB-300-R",

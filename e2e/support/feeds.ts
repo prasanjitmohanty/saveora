@@ -23,7 +23,11 @@ export type FeedRecord = {
   currency?: string | null;
   availability?: string | null;
   delivery_regions?: string[] | string | null;
+  delivery_excluded_regions?: string[] | string | null;
   delivery_cost?: string | null;
+  delivery_costs?: Record<string, string> | null;
+  delivery_restrictions?: string | null;
+  vat_basis?: string | null;
   promotion?: string | null;
   expires_at?: string | null;
   last_updated?: string | null;

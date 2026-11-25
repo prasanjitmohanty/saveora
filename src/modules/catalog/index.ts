@@ -14,6 +14,7 @@ export {
   type ProductDetails,
   type ProductInput,
   type ProductPage,
+  type ProductPageOptions,
   type ProductSummary,
   type PublicationState,
   type RetailerLink,
@@ -28,6 +29,7 @@ export {
   confirmOfferMatch,
   createManualOffer,
   createProduct,
+  deliveryFieldNames,
   flagOfferMatchForReview,
   getOfferForEditing,
   getProductForEditing,
@@ -47,6 +49,7 @@ export {
   type ConsoleOfferSummary,
   type ConsoleProductSummary,
   type FieldErrors,
+  type NationDeliveryDraft,
   type OfferDraft,
   type OfferForEditing,
   type ProductDraft,
@@ -89,6 +92,18 @@ export {
   type PromotionValue,
   type Stackability,
 } from "./promotions";
+export {
+  describeDeliveryCharges,
+  describeDeliveryCoverage,
+  describeRegionalDelivery,
+  vatBases,
+  type DeliveryAvailability,
+  type DeliveryTerms,
+  type OfferDelivery,
+  type RegionalDelivery,
+  type RegionalOffer,
+  type VatBasis,
+} from "./delivery";
 export { listOfferDealStatuses, type OfferDealStatus } from "./pricing";
 export {
   availabilityFilters,
@@ -120,13 +135,13 @@ export {
   deliveryRegionLabels,
   describeComparisonEvidence,
   describeCouponEligibility,
-  describeDeliveryRegions,
   describePromotionValue,
   formatAuditValue,
   formatLondonDate,
   publicationStateLabels,
   stackabilityLabels,
   stockStatusLabels,
+  vatBasisLabels,
 } from "./presentation";
 export { checkRetailerUrl, normaliseGtin, type ProductIdentity } from "./rules";
 export { deliveryRegions, publicationStates, stockStatuses, type AuditEntityType, type OfferOrigin } from "./schema";
