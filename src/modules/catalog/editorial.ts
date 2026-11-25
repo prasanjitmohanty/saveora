@@ -1,0 +1,877 @@
+// Editorial management of Products and Retailer Offers through the console.
+// Every change is validated here (the server), written in a transaction
+// together with its append-only audit entry.
+import { randomUUID } from "node:crypto";
+import { and, asc, count, desc, eq, ne, sql } from "drizzle-orm";
+import { getDb, type Database } from "@/db/client";
+import { isCalendarDate, londonDate, londonLocalToInstant } from "@/lib/london-time";
+import { parsePounds } from "@/lib/money";
+import { penceToPounds, toLondonLocalInput } from "./presentation";
+import { checkRetailerUrl, normaliseGtin } from "./rules";
+import {
+  auditEntries,
+  categories,
+  deliveryRegions,
+  products,
+  retailerOffers,
+  retailers,
+  stockStatuses,
+  type AuditEntityType,
+  type DeliveryRegion,
+  type PublicationState,
+  type StockStatus,
+} from "./schema";
+
+/** The editor responsible for a change, as recorded in the audit trail. */
+export type Actor = { id: string; name: string };
+
+/** Validation messages keyed by form field name, in form order. */
+export type FieldErrors = Record<string, string>;
+
+type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+type Changes = Record<string, { before: unknown; after: unknown }>;
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MANUAL_SOURCE = "manual";
+
+/** Treats absent, blank and empty values alike so they don't show up as changes. */
+function auditable(value: unknown): unknown {
+  if (value === undefined || value === "") return null;
+  if (Array.isArray(value) && value.length === 0) return null;
+  if (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0) return null;
+  return value;
+}
+
+function diff(before: Record<string, unknown>, after: Record<string, unknown>): Changes {
+  const changes: Changes = {};
+  for (const [field, value] of Object.entries(after)) {
+    const [from, to] = [auditable(before[field]), auditable(value)];
+    if (JSON.stringify(from) !== JSON.stringify(to)) changes[field] = { before: from, after: to };
+  }
+  return changes;
+}
+
+async function recordAudit(
+  tx: Transaction,
+  actor: Actor,
+  entityType: AuditEntityType,
+  entityId: string,
+  action: string,
+  changes: Changes,
+): Promise<void> {
+  await tx
+    .insert(auditEntries)
+    .values({ actorId: actor.id, actorName: actor.name, entityType, entityId, action, changes });
+}
+
+function ordered(errors: FieldErrors, order: readonly string[]): FieldErrors {
+  return Object.fromEntries(order.filter((field) => errors[field]).map((field) => [field, errors[field]!]));
+}
+
+// ---------------------------------------------------------------------------
+// Reference data
+
+export type CategoryOption = { slug: string; name: string; parentName: string | null };
+
+/** The controlled category taxonomy: each top-level category followed by its subcategories. */
+export async function listCategories(): Promise<CategoryOption[]> {
+  const rows = await getDb()
+    .select({
+      id: categories.id,
+      slug: categories.slug,
+      name: categories.name,
+      parentId: categories.parentId,
+      position: categories.position,
+    })
+    .from(categories)
+    .orderBy(asc(categories.position), asc(categories.name));
+  const options: CategoryOption[] = [];
+  for (const parent of rows.filter((row) => row.parentId === null)) {
+    options.push({ slug: parent.slug, name: parent.name, parentName: null });
+    for (const child of rows.filter((row) => row.parentId === parent.id)) {
+      options.push({ slug: child.slug, name: child.name, parentName: parent.name });
+    }
+  }
+  return options;
+}
+
+export type RetailerOption = { slug: string; name: string; approvedDomains: string[] };
+
+export async function listRetailers(): Promise<RetailerOption[]> {
+  return getDb()
+    .select({ slug: retailers.slug, name: retailers.name, approvedDomains: retailers.approvedDomains })
+    .from(retailers)
+    .orderBy(asc(retailers.name));
+}
+
+// ---------------------------------------------------------------------------
+// Products
+
+/** Product form input as submitted by an editor. */
+export type ProductDraft = {
+  brand: string;
+  name: string;
+  /** One `Attribute: value` pair per line. */
+  variantAttributes: string;
+  gtin: string;
+  mpn: string;
+  categorySlug: string;
+};
+
+export type ProductReference = { id: string; displayName: string };
+
+export type SaveProductResult =
+  { ok: true; productId: string } | { ok: false; errors: FieldErrors; existingProduct?: ProductReference };
+
+const productFieldOrder = ["brand", "name", "variantAttributes", "gtin", "mpn", "category"] as const;
+
+type ProductValues = {
+  brand: string;
+  name: string;
+  variantAttributes: Record<string, string>;
+  gtin: string | null;
+  mpn: string | null;
+  categoryId: string;
+  categoryName: string;
+};
+
+function parseVariantAttributes(text: string): Record<string, string> | null {
+  const attributes: Record<string, string> = {};
+  for (const line of text
+    .split(/\r?\n/)
+    .map((entry) => entry.trim())
+    .filter(Boolean)) {
+    const separator = line.indexOf(":");
+    if (separator <= 0) return null;
+    const attribute = line.slice(0, separator).trim();
+    const value = line.slice(separator + 1).trim();
+    if (!attribute || !value || attribute in attributes) return null;
+    attributes[attribute] = value;
+  }
+  return attributes;
+}
+
+async function validateProductDraft(
+  draft: ProductDraft,
+): Promise<{ values: ProductValues; errors?: undefined } | { errors: FieldErrors }> {
+  const errors: FieldErrors = {};
+  const brand = draft.brand.trim();
+  const name = draft.name.trim();
+  if (!brand) errors.brand = "Enter the brand";
+  else if (brand.length > 100) errors.brand = "Brand must be 100 characters or fewer";
+  if (!name) errors.name = "Enter the product name";
+  else if (name.length > 200) errors.name = "Product name must be 200 characters or fewer";
+
+  const variantAttributes = parseVariantAttributes(draft.variantAttributes);
+  if (!variantAttributes) {
+    errors.variantAttributes = "Enter each variant attribute on its own line, like Colour: Slate, without repeats";
+  }
+
+  let gtin: string | null = null;
+  if (draft.gtin.trim()) {
+    gtin = normaliseGtin(draft.gtin);
+    if (!gtin) errors.gtin = "Enter a valid 8, 12, 13 or 14-digit GTIN, including its check digit";
+  }
+  const mpn = draft.mpn.trim() || null;
+  if (mpn && mpn.length > 100) errors.mpn = "Manufacturer part number must be 100 characters or fewer";
+
+  const [category] = draft.categorySlug
+    ? await getDb()
+        .select({ id: categories.id, name: categories.name })
+        .from(categories)
+        .where(eq(categories.slug, draft.categorySlug))
+    : [];
+  if (!category) errors.category = "Select a category";
+
+  if (Object.keys(errors).length || !variantAttributes || !category) {
+    return { errors: ordered(errors, productFieldOrder) };
+  }
+  return {
+    values: { brand, name, variantAttributes, gtin, mpn, categoryId: category.id, categoryName: category.name },
+  };
+}
+
+/**
+ * Finds a different Product sharing a stable identifier: the same GTIN
+ * (compared as GTIN-14), or the same brand and MPN. Titles are never compared.
+ */
+async function findIdentifierMatch(
+  values: Pick<ProductValues, "brand" | "gtin" | "mpn">,
+  excludeProductId?: string,
+): Promise<{ field: "gtin" | "mpn"; product: ProductReference } | null> {
+  const db = getDb();
+  const notSelf = excludeProductId ? ne(products.id, excludeProductId) : undefined;
+  const select = { id: products.id, brand: products.brand, name: products.name };
+  if (values.gtin) {
+    const [match] = await db
+      .select(select)
+      .from(products)
+      .where(and(sql`lpad(${products.gtin}, 14, '0') = lpad(${values.gtin}, 14, '0')`, notSelf));
+    if (match) return { field: "gtin", product: { id: match.id, displayName: `${match.brand} ${match.name}` } };
+  }
+  if (values.mpn) {
+    const [match] = await db
+      .select(select)
+      .from(products)
+      .where(
+        and(
+          sql`lower(${products.brand}) = lower(${values.brand})`,
+          sql`upper(${products.mpn}) = upper(${values.mpn})`,
+          notSelf,
+        ),
+      );
+    if (match) return { field: "mpn", product: { id: match.id, displayName: `${match.brand} ${match.name}` } };
+  }
+  return null;
+}
+
+function duplicateResult(
+  match: { field: "gtin" | "mpn"; product: ProductReference },
+  brand: string,
+): SaveProductResult {
+  const message =
+    match.field === "gtin"
+      ? "A Product with this GTIN already exists. Add Retailer Offers to that Product instead"
+      : `A ${brand} Product with this manufacturer part number already exists. Add Retailer Offers to that Product instead`;
+  return { ok: false, errors: { [match.field]: message }, existingProduct: match.product };
+}
+
+function slugify(text: string): string {
+  return text
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80)
+    .replace(/-+$/, "");
+}
+
+async function uniqueProductSlug(tx: Transaction, values: ProductValues): Promise<string> {
+  const base = slugify([values.brand, values.name, ...Object.values(values.variantAttributes)].join(" ")) || "product";
+  const taken = new Set(
+    (
+      await tx
+        .select({ slug: products.slug })
+        .from(products)
+        .where(sql`${products.slug} = ${base} or ${products.slug} like ${`${base}-%`}`)
+    ).map((row) => row.slug),
+  );
+  let slug = base;
+  for (let suffix = 2; taken.has(slug); suffix++) slug = `${base}-${suffix}`;
+  return slug;
+}
+
+function productAuditValues(values: ProductValues) {
+  return {
+    brand: values.brand,
+    name: values.name,
+    variantAttributes: values.variantAttributes,
+    gtin: values.gtin,
+    mpn: values.mpn,
+    category: values.categoryName,
+  };
+}
+
+/**
+ * Creates a Product. A Product sharing a stable identifier with an existing
+ * one is refused (and the existing Product returned) rather than duplicated;
+ * Products with similar titles are always kept separate.
+ */
+export async function createProduct(draft: ProductDraft, actor: Actor): Promise<SaveProductResult> {
+  const validation = await validateProductDraft(draft);
+  if (validation.errors) return { ok: false, errors: validation.errors };
+  const { values } = validation;
+  const match = await findIdentifierMatch(values);
+  if (match) return duplicateResult(match, values.brand);
+
+  const productId = await getDb().transaction(async (tx) => {
+    const slug = await uniqueProductSlug(tx, values);
+    const [created] = await tx
+      .insert(products)
+      .values({
+        slug,
+        brand: values.brand,
+        name: values.name,
+        gtin: values.gtin,
+        mpn: values.mpn,
+        variantAttributes: values.variantAttributes,
+        categoryId: values.categoryId,
+      })
+      .returning({ id: products.id });
+    await recordAudit(tx, actor, "product", created!.id, "created", diff({}, productAuditValues(values)));
+    return created!.id;
+  });
+  return { ok: true, productId };
+}
+
+export async function updateProduct(productId: string, draft: ProductDraft, actor: Actor): Promise<SaveProductResult> {
+  const current = await getProductForEditing(productId);
+  if (!current) return { ok: false, errors: { brand: "This Product no longer exists" } };
+  const validation = await validateProductDraft(draft);
+  if (validation.errors) return { ok: false, errors: validation.errors };
+  const { values } = validation;
+  const match = await findIdentifierMatch(values, productId);
+  if (match) return duplicateResult(match, values.brand);
+
+  await getDb().transaction(async (tx) => {
+    await tx
+      .update(products)
+      .set({
+        brand: values.brand,
+        name: values.name,
+        gtin: values.gtin,
+        mpn: values.mpn,
+        variantAttributes: values.variantAttributes,
+        categoryId: values.categoryId,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(products.id, productId));
+    const changes = diff(
+      {
+        brand: current.brand,
+        name: current.name,
+        variantAttributes: current.variantAttributes,
+        gtin: current.gtin,
+        mpn: current.mpn,
+        category: current.categoryName,
+      },
+      productAuditValues(values),
+    );
+    if (Object.keys(changes).length) await recordAudit(tx, actor, "product", productId, "updated", changes);
+  });
+  return { ok: true, productId };
+}
+
+export type ConsoleOfferSummary = {
+  id: string;
+  retailerName: string;
+  priceMinor: number;
+  stockStatus: StockStatus;
+  publicationState: PublicationState;
+  needsMatchReview: boolean;
+};
+
+export type ProductForEditing = {
+  id: string;
+  slug: string;
+  brand: string;
+  name: string;
+  gtin: string | null;
+  mpn: string | null;
+  variantAttributes: Record<string, string>;
+  categorySlug: string | null;
+  categoryName: string | null;
+  offers: ConsoleOfferSummary[];
+};
+
+export async function getProductForEditing(productId: string): Promise<ProductForEditing | null> {
+  if (!UUID_PATTERN.test(productId)) return null;
+  const db = getDb();
+  const [product] = await db
+    .select({
+      id: products.id,
+      slug: products.slug,
+      brand: products.brand,
+      name: products.name,
+      gtin: products.gtin,
+      mpn: products.mpn,
+      variantAttributes: products.variantAttributes,
+      categorySlug: categories.slug,
+      categoryName: categories.name,
+    })
+    .from(products)
+    .leftJoin(categories, eq(categories.id, products.categoryId))
+    .where(eq(products.id, productId));
+  if (!product) return null;
+  const offers = await db
+    .select({
+      id: retailerOffers.id,
+      retailerName: retailers.name,
+      priceMinor: retailerOffers.priceMinor,
+      stockStatus: retailerOffers.stockStatus,
+      publicationState: retailerOffers.publicationState,
+      needsMatchReview: retailerOffers.needsMatchReview,
+    })
+    .from(retailerOffers)
+    .innerJoin(retailers, eq(retailers.id, retailerOffers.retailerId))
+    .where(eq(retailerOffers.productId, productId))
+    .orderBy(asc(retailers.name), asc(retailerOffers.createdAt));
+  return { ...product, offers };
+}
+
+export type ConsoleProductSummary = {
+  id: string;
+  brand: string;
+  name: string;
+  variantAttributes: Record<string, string>;
+  categoryName: string | null;
+  offerCount: number;
+  publishedOfferCount: number;
+  offersNeedingReview: number;
+};
+
+export async function listProductsForConsole(): Promise<ConsoleProductSummary[]> {
+  return getDb()
+    .select({
+      id: products.id,
+      brand: products.brand,
+      name: products.name,
+      variantAttributes: products.variantAttributes,
+      categoryName: categories.name,
+      offerCount: count(retailerOffers.id),
+      publishedOfferCount:
+        sql<number>`count(*) filter (where ${retailerOffers.publicationState} = 'published')`.mapWith(Number),
+      offersNeedingReview: sql<number>`count(*) filter (where ${retailerOffers.needsMatchReview})`.mapWith(Number),
+    })
+    .from(products)
+    .leftJoin(categories, eq(categories.id, products.categoryId))
+    .leftJoin(retailerOffers, eq(retailerOffers.productId, products.id))
+    .groupBy(products.id, categories.name)
+    .orderBy(asc(products.brand), asc(products.name), asc(products.slug));
+}
+
+// ---------------------------------------------------------------------------
+// Retailer Offers
+
+/** Retailer Offer form input as submitted by an editor. */
+export type OfferDraft = {
+  retailerSlug: string;
+  /** Pounds, e.g. "129.99". */
+  price: string;
+  stockStatus: string;
+  retailerUrl: string;
+  deliveryRegions: string[];
+  purchaseConditions: string;
+  sourceDetails: string;
+  /** London calendar dates, `YYYY-MM-DD`. */
+  expiresOn: string;
+  recheckOn: string;
+  comparisonPrice: string;
+  comparisonPriceSource: string;
+  /** London wall-clock time, `YYYY-MM-DDTHH:mm`. */
+  comparisonPriceObservedAt: string;
+};
+
+export const offerFieldOrder = [
+  "retailer",
+  "price",
+  "stockStatus",
+  "retailerUrl",
+  "deliveryRegions",
+  "purchaseConditions",
+  "sourceDetails",
+  "expiresOn",
+  "recheckOn",
+  "comparisonPrice",
+  "comparisonPriceSource",
+  "comparisonPriceObservedAt",
+] as const;
+
+type OfferValues = {
+  retailerId: string;
+  retailerName: string;
+  priceMinor: number;
+  stockStatus: StockStatus;
+  retailerUrl: string;
+  deliveryRegions: DeliveryRegion[];
+  purchaseConditions: string | null;
+  sourceDetails: string;
+  expiresOn: string | null;
+  recheckOn: string | null;
+  comparisonPriceMinor: number | null;
+  comparisonPriceSource: string | null;
+  comparisonPriceObservedAt: Date | null;
+};
+
+function tooLong(value: string, max: number, label: string): string | undefined {
+  return value.length > max ? `${label} must be ${max} characters or fewer` : undefined;
+}
+
+/**
+ * The manual offer publication rules: a known retailer and an https URL on
+ * its approved domain, a price, stock status and delivery regions, a source,
+ * an expiry or recheck date that hasn't passed, and — for any comparison
+ * ("was") price — its source, observation time and the promotion terms.
+ */
+async function validateOfferDraft(
+  draft: OfferDraft,
+  now: Date = new Date(),
+): Promise<{ values: OfferValues; errors?: undefined } | { errors: FieldErrors }> {
+  const errors: FieldErrors = {};
+  const today = londonDate(now);
+
+  const [retailer] = draft.retailerSlug
+    ? await getDb()
+        .select({ id: retailers.id, name: retailers.name, approvedDomains: retailers.approvedDomains })
+        .from(retailers)
+        .where(eq(retailers.slug, draft.retailerSlug))
+    : [];
+  if (!retailer) errors.retailer = "Select the retailer";
+
+  const priceMinor = parsePounds(draft.price);
+  if (priceMinor === null) errors.price = "Enter the price in pounds and pence, like 129.99";
+
+  const stockStatus = stockStatuses.find((status) => status === draft.stockStatus);
+  if (!stockStatus) errors.stockStatus = "Select the stock status";
+
+  const retailerUrl = draft.retailerUrl.trim();
+  if (!retailerUrl) errors.retailerUrl = "Enter the retailer product URL";
+  else if (retailerUrl.length > 2048) errors.retailerUrl = "The retailer product URL is too long";
+  else {
+    const check = checkRetailerUrl(retailerUrl, retailer?.approvedDomains ?? []);
+    if (check === "invalid") errors.retailerUrl = "Enter a full web address starting with https://";
+    else if (check === "not_https") errors.retailerUrl = "The retailer product URL must start with https://";
+    else if (check === "off_domain" && retailer) {
+      errors.retailerUrl = retailer.approvedDomains.length
+        ? `The retailer product URL must be on an approved ${retailer.name} domain (${retailer.approvedDomains.join(", ")})`
+        : `${retailer.name} has no approved domains yet, so its product URLs can’t be accepted`;
+    }
+  }
+
+  const regions = deliveryRegions.filter((region) => draft.deliveryRegions.includes(region));
+  if (regions.length === 0) errors.deliveryRegions = "Select at least one delivery region";
+
+  const purchaseConditions = draft.purchaseConditions.trim() || null;
+  const conditionsTooLong = tooLong(purchaseConditions ?? "", 2000, "Purchase conditions and promotion terms");
+  if (conditionsTooLong) errors.purchaseConditions = conditionsTooLong;
+
+  const sourceDetails = draft.sourceDetails.trim();
+  const sourceTooLong = tooLong(sourceDetails, 500, "Offer source");
+  if (!sourceDetails) errors.sourceDetails = "Enter who or where this offer came from";
+  else if (sourceTooLong) errors.sourceDetails = sourceTooLong;
+
+  const dates = { expiresOn: draft.expiresOn.trim(), recheckOn: draft.recheckOn.trim() };
+  const dateLabels = { expiresOn: "expiry date", recheckOn: "recheck date" };
+  for (const field of ["expiresOn", "recheckOn"] as const) {
+    const value = dates[field];
+    if (!value) continue;
+    if (!isCalendarDate(value)) errors[field] = `Enter the ${dateLabels[field]} as a real date`;
+    else if (value < today) errors[field] = `The ${dateLabels[field]} must be today or in the future`;
+  }
+  if (!dates.expiresOn && !dates.recheckOn) errors.expiresOn = "Enter an expiry date or a recheck date";
+
+  let comparisonPriceMinor: number | null = null;
+  let comparisonPriceObservedAt: Date | null = null;
+  const comparisonPrice = draft.comparisonPrice.trim();
+  const comparisonPriceSource = draft.comparisonPriceSource.trim() || null;
+  const observedAt = draft.comparisonPriceObservedAt.trim();
+  if (comparisonPrice) {
+    comparisonPriceMinor = parsePounds(comparisonPrice);
+    if (comparisonPriceMinor === null) {
+      errors.comparisonPrice = "Enter the comparison price in pounds and pence, like 149.99";
+    } else if (priceMinor !== null && comparisonPriceMinor <= priceMinor) {
+      errors.comparisonPrice = "The comparison price must be higher than the current price";
+    }
+    if (!comparisonPriceSource) errors.comparisonPriceSource = "Enter the source of the comparison price";
+    else if (comparisonPriceSource.length > 500) {
+      errors.comparisonPriceSource = "Comparison price source must be 500 characters or fewer";
+    }
+    if (!observedAt) errors.comparisonPriceObservedAt = "Enter when the comparison price was observed";
+    else {
+      comparisonPriceObservedAt = londonLocalToInstant(observedAt);
+      if (!comparisonPriceObservedAt) errors.comparisonPriceObservedAt = "Enter a real date and time";
+      else if (comparisonPriceObservedAt > now) {
+        errors.comparisonPriceObservedAt = "The comparison price observation can’t be in the future";
+      }
+    }
+    if (!purchaseConditions) errors.purchaseConditions = "Enter the promotion terms for this saving";
+  } else if (comparisonPriceSource || observedAt) {
+    errors.comparisonPrice = "Enter the comparison price, or clear its source and observation time";
+  }
+
+  if (Object.keys(errors).length) return { errors: ordered(errors, offerFieldOrder) };
+  return {
+    values: {
+      retailerId: retailer!.id,
+      retailerName: retailer!.name,
+      priceMinor: priceMinor!,
+      stockStatus: stockStatus!,
+      retailerUrl,
+      deliveryRegions: regions,
+      purchaseConditions,
+      sourceDetails,
+      expiresOn: dates.expiresOn || null,
+      recheckOn: dates.recheckOn || null,
+      comparisonPriceMinor,
+      comparisonPriceSource: comparisonPriceMinor === null ? null : comparisonPriceSource,
+      comparisonPriceObservedAt,
+    },
+  };
+}
+
+function offerColumns(values: OfferValues) {
+  const columns: Partial<OfferValues> = { ...values };
+  delete columns.retailerName;
+  return columns as Omit<OfferValues, "retailerName">;
+}
+
+type AuditedOfferFields = Pick<
+  typeof retailerOffers.$inferSelect,
+  | "priceMinor"
+  | "stockStatus"
+  | "retailerUrl"
+  | "deliveryRegions"
+  | "purchaseConditions"
+  | "sourceDetails"
+  | "expiresOn"
+  | "recheckOn"
+  | "comparisonPriceMinor"
+  | "comparisonPriceSource"
+  | "comparisonPriceObservedAt"
+> & { retailerName: string };
+
+/** The offer fields recorded in the audit trail, as JSON-friendly values. */
+function offerAuditValues(values: AuditedOfferFields) {
+  return {
+    retailer: values.retailerName,
+    priceMinor: values.priceMinor,
+    stockStatus: values.stockStatus,
+    retailerUrl: values.retailerUrl,
+    deliveryRegions: values.deliveryRegions,
+    purchaseConditions: values.purchaseConditions,
+    sourceDetails: values.sourceDetails,
+    expiresOn: values.expiresOn,
+    recheckOn: values.recheckOn,
+    comparisonPriceMinor: values.comparisonPriceMinor,
+    comparisonPriceSource: values.comparisonPriceSource,
+    comparisonPriceObservedAt: values.comparisonPriceObservedAt?.toISOString() ?? null,
+  };
+}
+
+export type SaveOfferResult = { ok: true; offerId: string } | { ok: false; errors: FieldErrors };
+
+/** Creates a draft manual Retailer Offer for a Product. */
+export async function createManualOffer(productId: string, draft: OfferDraft, actor: Actor): Promise<SaveOfferResult> {
+  if (!(await getProductForEditing(productId)))
+    return { ok: false, errors: { retailer: "This Product no longer exists" } };
+  const validation = await validateOfferDraft(draft);
+  if (validation.errors) return { ok: false, errors: validation.errors };
+  const { values } = validation;
+
+  const offerId = await getDb().transaction(async (tx) => {
+    const [created] = await tx
+      .insert(retailerOffers)
+      .values({
+        ...offerColumns(values),
+        productId,
+        source: MANUAL_SOURCE,
+        externalId: randomUUID(),
+        currency: "GBP",
+        lastCheckedAt: new Date(),
+        publicationState: "draft",
+      })
+      .returning({ id: retailerOffers.id });
+    await recordAudit(
+      tx,
+      actor,
+      "retailer_offer",
+      created!.id,
+      "created",
+      diff({}, { ...offerAuditValues(values), publicationState: "draft" }),
+    );
+    return created!.id;
+  });
+  return { ok: true, offerId };
+}
+
+export type OfferForEditing = {
+  id: string;
+  product: { id: string; slug: string; brand: string; name: string };
+  retailerName: string;
+  source: string;
+  lastCheckedAt: Date;
+  publicationState: PublicationState;
+  needsMatchReview: boolean;
+  matchReviewNote: string | null;
+  /** Current values in form shape. */
+  draft: OfferDraft;
+};
+
+type StoredOffer = typeof retailerOffers.$inferSelect & { retailerSlug: string; retailerName: string };
+
+async function loadOffer(offerId: string): Promise<StoredOffer | null> {
+  if (!UUID_PATTERN.test(offerId)) return null;
+  const [row] = await getDb()
+    .select({ offer: retailerOffers, retailerSlug: retailers.slug, retailerName: retailers.name })
+    .from(retailerOffers)
+    .innerJoin(retailers, eq(retailers.id, retailerOffers.retailerId))
+    .where(eq(retailerOffers.id, offerId));
+  return row ? { ...row.offer, retailerSlug: row.retailerSlug, retailerName: row.retailerName } : null;
+}
+
+function storedOfferDraft(offer: StoredOffer): OfferDraft {
+  return {
+    retailerSlug: offer.retailerSlug,
+    price: penceToPounds(offer.priceMinor),
+    stockStatus: offer.stockStatus,
+    retailerUrl: offer.retailerUrl ?? "",
+    deliveryRegions: offer.deliveryRegions,
+    purchaseConditions: offer.purchaseConditions ?? "",
+    sourceDetails: offer.sourceDetails ?? "",
+    expiresOn: offer.expiresOn ?? "",
+    recheckOn: offer.recheckOn ?? "",
+    comparisonPrice: offer.comparisonPriceMinor === null ? "" : penceToPounds(offer.comparisonPriceMinor),
+    comparisonPriceSource: offer.comparisonPriceSource ?? "",
+    comparisonPriceObservedAt: toLondonLocalInput(offer.comparisonPriceObservedAt),
+  };
+}
+
+export async function getOfferForEditing(offerId: string): Promise<OfferForEditing | null> {
+  const offer = await loadOffer(offerId);
+  if (!offer) return null;
+  const [product] = await getDb()
+    .select({ id: products.id, slug: products.slug, brand: products.brand, name: products.name })
+    .from(products)
+    .where(eq(products.id, offer.productId));
+  return {
+    id: offer.id,
+    product: product!,
+    retailerName: offer.retailerName,
+    source: offer.source,
+    lastCheckedAt: offer.lastCheckedAt,
+    publicationState: offer.publicationState,
+    needsMatchReview: offer.needsMatchReview,
+    matchReviewNote: offer.matchReviewNote,
+    draft: storedOfferDraft(offer),
+  };
+}
+
+/**
+ * Updates a Retailer Offer. The publication rules apply to every save, so a
+ * published offer can never be edited into a state that couldn't be published.
+ */
+export async function updateRetailerOffer(offerId: string, draft: OfferDraft, actor: Actor): Promise<SaveOfferResult> {
+  const current = await loadOffer(offerId);
+  if (!current) return { ok: false, errors: { retailer: "This Retailer Offer no longer exists" } };
+  const validation = await validateOfferDraft(draft);
+  if (validation.errors) return { ok: false, errors: validation.errors };
+  const { values } = validation;
+
+  await getDb().transaction(async (tx) => {
+    await tx
+      .update(retailerOffers)
+      .set({ ...offerColumns(values), lastCheckedAt: new Date(), updatedAt: sql`now()` })
+      .where(eq(retailerOffers.id, offerId));
+    const changes = diff(offerAuditValues(current), offerAuditValues(values));
+    if (Object.keys(changes).length) await recordAudit(tx, actor, "retailer_offer", offerId, "updated", changes);
+  });
+  return { ok: true, offerId };
+}
+
+export type PublicationResult = { ok: true } | { ok: false; errors: FieldErrors };
+
+async function changePublicationState(offer: StoredOffer, state: PublicationState, actor: Actor): Promise<void> {
+  if (offer.publicationState === state) return;
+  await getDb().transaction(async (tx) => {
+    await tx
+      .update(retailerOffers)
+      .set({ publicationState: state, updatedAt: sql`now()` })
+      .where(eq(retailerOffers.id, offer.id));
+    await recordAudit(tx, actor, "retailer_offer", offer.id, state, {
+      publicationState: { before: offer.publicationState, after: state },
+    });
+  });
+}
+
+/** Publishes an offer if it meets the publication rules and its Product match is confirmed. */
+export async function publishOffer(offerId: string, actor: Actor): Promise<PublicationResult> {
+  const offer = await loadOffer(offerId);
+  if (!offer) return { ok: false, errors: { publication: "This Retailer Offer no longer exists" } };
+  const validation = await validateOfferDraft(storedOfferDraft(offer));
+  const errors: FieldErrors = { ...validation.errors };
+  if (offer.needsMatchReview) errors.publication = "Confirm the Product match before publishing";
+  if (Object.keys(errors).length) return { ok: false, errors };
+  await changePublicationState(offer, "published", actor);
+  return { ok: true };
+}
+
+export async function unpublishOffer(offerId: string, actor: Actor): Promise<PublicationResult> {
+  const offer = await loadOffer(offerId);
+  if (!offer) return { ok: false, errors: { publication: "This Retailer Offer no longer exists" } };
+  if (offer.publicationState === "published") await changePublicationState(offer, "unpublished", actor);
+  return { ok: true };
+}
+
+/**
+ * Flags that an offer may not be for exactly this Product. The offer stays a
+ * separate record and is unpublished until an editor confirms the match.
+ */
+export async function flagOfferMatchForReview(offerId: string, note: string, actor: Actor): Promise<PublicationResult> {
+  const offer = await loadOffer(offerId);
+  if (!offer) return { ok: false, errors: { matchReviewNote: "This Retailer Offer no longer exists" } };
+  const reason = note.trim();
+  if (!reason) return { ok: false, errors: { matchReviewNote: "Explain why this match needs review" } };
+  if (reason.length > 1000)
+    return { ok: false, errors: { matchReviewNote: "Keep the explanation to 1000 characters or fewer" } };
+
+  const publicationState: PublicationState =
+    offer.publicationState === "published" ? "unpublished" : offer.publicationState;
+  await getDb().transaction(async (tx) => {
+    await tx
+      .update(retailerOffers)
+      .set({ needsMatchReview: true, matchReviewNote: reason, publicationState, updatedAt: sql`now()` })
+      .where(eq(retailerOffers.id, offerId));
+    await recordAudit(
+      tx,
+      actor,
+      "retailer_offer",
+      offerId,
+      "match_flagged",
+      diff(
+        {
+          needsMatchReview: offer.needsMatchReview,
+          matchReviewNote: offer.matchReviewNote,
+          publicationState: offer.publicationState,
+        },
+        { needsMatchReview: true, matchReviewNote: reason, publicationState },
+      ),
+    );
+  });
+  return { ok: true };
+}
+
+export async function confirmOfferMatch(offerId: string, actor: Actor): Promise<PublicationResult> {
+  const offer = await loadOffer(offerId);
+  if (!offer) return { ok: false, errors: { matchReviewNote: "This Retailer Offer no longer exists" } };
+  if (!offer.needsMatchReview) return { ok: true };
+  await getDb().transaction(async (tx) => {
+    await tx
+      .update(retailerOffers)
+      .set({ needsMatchReview: false, matchReviewNote: null, updatedAt: sql`now()` })
+      .where(eq(retailerOffers.id, offerId));
+    await recordAudit(tx, actor, "retailer_offer", offerId, "match_confirmed", {
+      needsMatchReview: { before: true, after: false },
+      matchReviewNote: { before: offer.matchReviewNote, after: null },
+    });
+  });
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Audit trail
+
+export type AuditEntryView = {
+  id: string;
+  occurredAt: Date;
+  actorName: string;
+  action: string;
+  changes: Changes;
+};
+
+/** Audit history for a Product or Retailer Offer, newest first. */
+export async function listAuditHistory(entityType: AuditEntityType, entityId: string): Promise<AuditEntryView[]> {
+  if (!UUID_PATTERN.test(entityId)) return [];
+  return getDb()
+    .select({
+      id: auditEntries.id,
+      occurredAt: auditEntries.occurredAt,
+      actorName: auditEntries.actorName,
+      action: auditEntries.action,
+      changes: auditEntries.changes,
+    })
+    .from(auditEntries)
+    .where(and(eq(auditEntries.entityType, entityType), eq(auditEntries.entityId, entityId)))
+    .orderBy(desc(auditEntries.occurredAt), desc(sql`${auditEntries.id}`));
+}

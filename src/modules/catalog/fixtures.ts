@@ -13,10 +13,11 @@ import {
 const FIXTURE_SOURCE = "fixture";
 const LAST_CHECKED_AT = new Date("2026-11-20T09:30:00Z");
 
+// Approved domains use the reserved `.example` TLD so links can never reach a real site.
 export const fixtureRetailers: RetailerInput[] = [
-  { slug: "northgate-electricals", name: "Northgate Electricals" },
-  { slug: "harbour-home", name: "Harbour Home" },
-  { slug: "kestrel-tech", name: "Kestrel Tech" },
+  { slug: "northgate-electricals", name: "Northgate Electricals", approvedDomains: ["northgate-electricals.example"] },
+  { slug: "harbour-home", name: "Harbour Home", approvedDomains: ["harbourhome.example"] },
+  { slug: "kestrel-tech", name: "Kestrel Tech", approvedDomains: ["kestrel-tech.example", "kestrel.example"] },
 ];
 
 export const fixtureProducts: ProductInput[] = [
@@ -27,6 +28,7 @@ export const fixtureProducts: ProductInput[] = [
     gtin: "5012345678900",
     mpn: "LAERO-BLK",
     variantAttributes: { Colour: "Midnight Black" },
+    categorySlug: "technology",
   },
   {
     slug: "corvid-55-inch-4k-oled-tv",
@@ -35,6 +37,7 @@ export const fixtureProducts: ProductInput[] = [
     gtin: "5012345678917",
     mpn: "CV-OLED55",
     variantAttributes: { "Screen size": "55-inch" },
+    categorySlug: "tvs",
   },
   {
     slug: "brewcraft-pour-over-kettle-1-litre",
@@ -43,10 +46,14 @@ export const fixtureProducts: ProductInput[] = [
     gtin: "5012345678924",
     mpn: "BC-POK-1L",
     variantAttributes: { Capacity: "1 litre", Finish: "Brushed steel" },
+    categorySlug: "home-appliances",
   },
 ];
 
-type FixtureOffer = Omit<RetailerOfferInput, "source" | "externalId" | "lastCheckedAt" | "price"> & {
+type FixtureOffer = Omit<
+  RetailerOfferInput,
+  "source" | "externalId" | "lastCheckedAt" | "price" | "publicationState"
+> & {
   pricePence: number;
 };
 
@@ -89,6 +96,7 @@ export const fixtureRetailerOffers: RetailerOfferInput[] = offers.map(({ pricePe
   externalId: `${offer.retailerSlug}:${offer.productSlug}`,
   price: { amountMinor: pricePence, currency: "GBP" },
   lastCheckedAt: LAST_CHECKED_AT,
+  publicationState: "published",
 }));
 
 /** Idempotently loads the fixtures through the catalog's public interface. */

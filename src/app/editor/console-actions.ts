@@ -1,0 +1,123 @@
+"use server";
+
+// Console Server Actions. Each one authorises the editor on the server before
+// touching data, whatever page rendered the form.
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import type { Editor } from "@/modules/access";
+import {
+  confirmOfferMatch,
+  createManualOffer,
+  createProduct,
+  flagOfferMatchForReview,
+  publishOffer,
+  unpublishOffer,
+  updateProduct,
+  updateRetailerOffer,
+  type Actor,
+  type OfferDraft,
+  type ProductDraft,
+  type ProductReference,
+} from "@/modules/catalog";
+import { failed, stringValue, succeeded, type FormState } from "./_lib/form-state";
+import { requireEditor } from "./_lib/require-editor";
+
+function actorFor(editor: Editor): Actor {
+  return { id: editor.id, name: `${editor.name} (${editor.email})` };
+}
+
+function productDraft(formData: FormData): ProductDraft {
+  return {
+    brand: stringValue(formData, "brand"),
+    name: stringValue(formData, "name"),
+    variantAttributes: stringValue(formData, "variantAttributes"),
+    gtin: stringValue(formData, "gtin"),
+    mpn: stringValue(formData, "mpn"),
+    categorySlug: stringValue(formData, "category"),
+  };
+}
+
+function offerDraft(formData: FormData): OfferDraft {
+  return {
+    retailerSlug: stringValue(formData, "retailer"),
+    price: stringValue(formData, "price"),
+    stockStatus: stringValue(formData, "stockStatus"),
+    retailerUrl: stringValue(formData, "retailerUrl"),
+    deliveryRegions: formData.getAll("deliveryRegions").filter((value) => typeof value === "string"),
+    purchaseConditions: stringValue(formData, "purchaseConditions"),
+    sourceDetails: stringValue(formData, "sourceDetails"),
+    expiresOn: stringValue(formData, "expiresOn"),
+    recheckOn: stringValue(formData, "recheckOn"),
+    comparisonPrice: stringValue(formData, "comparisonPrice"),
+    comparisonPriceSource: stringValue(formData, "comparisonPriceSource"),
+    comparisonPriceObservedAt: stringValue(formData, "comparisonPriceObservedAt"),
+  };
+}
+
+export type ProductFormState = FormState & { existingProduct?: ProductReference };
+
+export async function createProductAction(_state: ProductFormState, formData: FormData): Promise<ProductFormState> {
+  const editor = await requireEditor("catalog:edit");
+  const result = await createProduct(productDraft(formData), actorFor(editor));
+  if (!result.ok) return { ...failed(formData, result.errors), existingProduct: result.existingProduct };
+  redirect(`/editor/products/${result.productId}`);
+}
+
+export async function updateProductAction(
+  productId: string,
+  _state: ProductFormState,
+  formData: FormData,
+): Promise<ProductFormState> {
+  const editor = await requireEditor("catalog:edit");
+  const result = await updateProduct(productId, productDraft(formData), actorFor(editor));
+  if (!result.ok) return { ...failed(formData, result.errors), existingProduct: result.existingProduct };
+  revalidatePath(`/editor/products/${productId}`);
+  return succeeded("Changes saved");
+}
+
+export async function createOfferAction(productId: string, _state: FormState, formData: FormData): Promise<FormState> {
+  const editor = await requireEditor("catalog:edit");
+  const result = await createManualOffer(productId, offerDraft(formData), actorFor(editor));
+  if (!result.ok) return failed(formData, result.errors);
+  redirect(`/editor/offers/${result.offerId}`);
+}
+
+export async function updateOfferAction(offerId: string, _state: FormState, formData: FormData): Promise<FormState> {
+  const editor = await requireEditor("catalog:edit");
+  const result = await updateRetailerOffer(offerId, offerDraft(formData), actorFor(editor));
+  if (!result.ok) return failed(formData, result.errors);
+  revalidatePath(`/editor/offers/${offerId}`);
+  return succeeded("Changes saved");
+}
+
+export async function publishOfferAction(offerId: string, _state: FormState, formData: FormData): Promise<FormState> {
+  const editor = await requireEditor("offers:publish");
+  const result = await publishOffer(offerId, actorFor(editor));
+  if (!result.ok) return failed(formData, result.errors);
+  revalidatePath(`/editor/offers/${offerId}`);
+  return succeeded("Offer published");
+}
+
+export async function unpublishOfferAction(offerId: string, _state: FormState, formData: FormData): Promise<FormState> {
+  const editor = await requireEditor("offers:publish");
+  const result = await unpublishOffer(offerId, actorFor(editor));
+  if (!result.ok) return failed(formData, result.errors);
+  revalidatePath(`/editor/offers/${offerId}`);
+  return succeeded("Offer unpublished");
+}
+
+export async function flagMatchAction(offerId: string, _state: FormState, formData: FormData): Promise<FormState> {
+  const editor = await requireEditor("catalog:edit");
+  const result = await flagOfferMatchForReview(offerId, stringValue(formData, "matchReviewNote"), actorFor(editor));
+  if (!result.ok) return failed(formData, result.errors);
+  revalidatePath(`/editor/offers/${offerId}`);
+  return succeeded("Match flagged for review");
+}
+
+export async function confirmMatchAction(offerId: string, _state: FormState, formData: FormData): Promise<FormState> {
+  const editor = await requireEditor("catalog:edit");
+  const result = await confirmOfferMatch(offerId, actorFor(editor));
+  if (!result.ok) return failed(formData, result.errors);
+  revalidatePath(`/editor/offers/${offerId}`);
+  return succeeded("Match confirmed");
+}

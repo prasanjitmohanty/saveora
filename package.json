@@ -20,7 +20,8 @@
     "db:down": "docker compose stop",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:seed": "node --env-file-if-exists=.env --import tsx src/db/seed.ts"
+    "db:seed": "node --env-file-if-exists=.env --import tsx src/db/seed.ts",
+    "editor:provision": "node --env-file-if-exists=.env --import tsx src/cli/provision-editor.ts"
   },
   "repository": {
     "type": "git",
@@ -31,9 +32,11 @@
   },
   "homepage": "https://github.com/prasanjitmohanty/saveora#readme",
   "dependencies": {
+    "better-auth": "^1.7.28",
     "drizzle-orm": "^0.45.4",
     "next": "^16.4.6",
     "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -43,11 +46,13 @@
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^24.19.4",
     "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "drizzle-kit": "^0.31.11",
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.4.6",
+    "otpauth": "^9.6.0",
     "tailwindcss": "^4.3.5",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3",

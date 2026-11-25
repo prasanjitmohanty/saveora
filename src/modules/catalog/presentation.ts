@@ -1,0 +1,103 @@
+import { formatMoney } from "@/lib/money";
+import { instantToLondonLocal } from "@/lib/london-time";
+import type { DeliveryRegion, PublicationState, StockStatus } from "./schema";
+
+export const stockStatusLabels: Record<StockStatus, string> = {
+  in_stock: "In stock",
+  low_stock: "Low stock",
+  out_of_stock: "Out of stock",
+  preorder: "Pre-order",
+  unknown: "Availability unknown",
+};
+
+export const deliveryRegionLabels: Record<DeliveryRegion, string> = {
+  england: "England",
+  scotland: "Scotland",
+  wales: "Wales",
+  northern_ireland: "Northern Ireland",
+};
+
+export const publicationStateLabels: Record<PublicationState, string> = {
+  draft: "Draft",
+  published: "Published",
+  unpublished: "Unpublished",
+};
+
+export const auditActionLabels: Record<string, string> = {
+  created: "Created",
+  updated: "Updated",
+  published: "Published",
+  unpublished: "Unpublished",
+  match_flagged: "Match flagged for review",
+  match_confirmed: "Match confirmed",
+};
+
+/** Labels for audited fields, in display order. */
+export const auditFieldLabels: Record<string, string> = {
+  brand: "Brand",
+  name: "Product name",
+  variantAttributes: "Variant attributes",
+  gtin: "GTIN",
+  mpn: "Manufacturer part number",
+  category: "Category",
+  retailer: "Retailer",
+  priceMinor: "Price",
+  stockStatus: "Stock status",
+  retailerUrl: "Retailer product URL",
+  deliveryRegions: "Delivery regions",
+  purchaseConditions: "Purchase conditions and promotion terms",
+  sourceDetails: "Offer source",
+  expiresOn: "Offer expires on",
+  recheckOn: "Recheck by",
+  comparisonPriceMinor: "Comparison price",
+  comparisonPriceSource: "Comparison price source",
+  comparisonPriceObservedAt: "Comparison price observed at",
+  publicationState: "Publication state",
+  needsMatchReview: "Product match",
+  matchReviewNote: "Match review note",
+};
+
+const observedAtFormat = new Intl.DateTimeFormat("en-GB", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  timeZone: "Europe/London",
+});
+
+/** Human-readable form of an audited value. */
+export function formatAuditValue(field: string, value: unknown): string {
+  if (value === null || value === undefined || value === "") return "None";
+  switch (field) {
+    case "priceMinor":
+    case "comparisonPriceMinor":
+      return formatMoney({ amountMinor: Number(value), currency: "GBP" });
+    case "stockStatus":
+      return stockStatusLabels[value as StockStatus] ?? String(value);
+    case "publicationState":
+      return publicationStateLabels[value as PublicationState] ?? String(value);
+    case "deliveryRegions": {
+      const regions = value as DeliveryRegion[];
+      return regions.length ? regions.map((region) => deliveryRegionLabels[region] ?? region).join(", ") : "None";
+    }
+    case "needsMatchReview":
+      return value ? "Needs review" : "Confirmed";
+    case "comparisonPriceObservedAt":
+      return observedAtFormat.format(new Date(String(value)));
+    case "variantAttributes":
+      return (
+        Object.entries(value as Record<string, string>)
+          .map(([attribute, attributeValue]) => `${attribute}: ${attributeValue}`)
+          .join("; ") || "None"
+      );
+    default:
+      return String(value);
+  }
+}
+
+/** Whole pence as a pounds string for form fields, e.g. 12999 → "129.99". */
+export function penceToPounds(pence: number): string {
+  return `${Math.floor(pence / 100)}.${String(pence % 100).padStart(2, "0")}`;
+}
+
+export function toLondonLocalInput(value: Date | null): string {
+  return value ? instantToLondonLocal(value) : "";
+}

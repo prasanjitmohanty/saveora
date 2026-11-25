@@ -6,10 +6,10 @@ import { formatMoney } from "@/lib/money";
 import {
   getProductPage,
   productDisplayName,
+  stockStatusLabels,
   variantAttributeEntries,
   variantSummary,
   type RetailerOfferView,
-  type StockStatus,
 } from "@/modules/catalog";
 
 type Props = { params: Promise<{ slug: string }> };
@@ -31,14 +31,6 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     description: `Compare current prices and availability for ${name} from UK retailers.`,
   };
 }
-
-const stockStatusLabels: Record<StockStatus, string> = {
-  in_stock: "In stock",
-  low_stock: "Low stock",
-  out_of_stock: "Out of stock",
-  preorder: "Pre-order",
-  unknown: "Availability unknown",
-};
 
 const checkedAtFormat = new Intl.DateTimeFormat("en-GB", {
   dateStyle: "medium",

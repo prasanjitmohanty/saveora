@@ -1,13 +1,24 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, gte, isNull, or, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
+import { londonDate } from "@/lib/london-time";
 import { assertValidMoney, type Money } from "@/lib/money";
-import { products, retailerOffers, retailers, type StockStatus } from "./schema";
+import {
+  categories,
+  products,
+  retailerOffers,
+  retailers,
+  type DeliveryRegion,
+  type PublicationState,
+  type StockStatus,
+} from "./schema";
 
-export type { StockStatus };
+export type { DeliveryRegion, PublicationState, StockStatus };
 
 export type RetailerInput = {
   slug: string;
   name: string;
+  /** Hostnames whose https URLs (including subdomains) may be used for this retailer's offers. */
+  approvedDomains?: string[];
 };
 
 export type ProductInput = {
@@ -17,6 +28,8 @@ export type ProductInput = {
   gtin?: string | null;
   mpn?: string | null;
   variantAttributes?: Record<string, string>;
+  /** Slug of a category in the controlled taxonomy. */
+  categorySlug?: string | null;
 };
 
 export type RetailerOfferInput = {
@@ -27,6 +40,8 @@ export type RetailerOfferInput = {
   price: Money;
   stockStatus: StockStatus;
   lastCheckedAt: Date;
+  /** Defaults to "draft" for new offers; existing offers keep their state when omitted. */
+  publicationState?: PublicationState;
 };
 
 export type ProductSummary = {
@@ -51,23 +66,33 @@ export type RetailerOfferView = {
 
 export type ProductPage = {
   product: ProductDetails;
-  /** Retailer Offers ordered by current price, cheapest first. */
+  /** Published, unexpired Retailer Offers ordered by current price, cheapest first. */
   offers: RetailerOfferView[];
 };
 
 /** Creates or updates a retailer identified by its slug. */
 export async function saveRetailer(input: RetailerInput): Promise<void> {
+  const values = { slug: input.slug, name: input.name, approvedDomains: input.approvedDomains ?? [] };
   await getDb()
     .insert(retailers)
-    .values(input)
+    .values(values)
     .onConflictDoUpdate({
       target: retailers.slug,
-      set: { name: input.name, updatedAt: sql`now()` },
+      set: { name: values.name, approvedDomains: values.approvedDomains, updatedAt: sql`now()` },
     });
 }
 
 /** Creates or updates a Product identified by its slug. */
 export async function saveProduct(input: ProductInput): Promise<void> {
+  let categoryId: string | null = null;
+  if (input.categorySlug) {
+    const [category] = await getDb()
+      .select({ id: categories.id })
+      .from(categories)
+      .where(eq(categories.slug, input.categorySlug));
+    if (!category) throw new Error(`Unknown category "${input.categorySlug}".`);
+    categoryId = category.id;
+  }
   const values = {
     slug: input.slug,
     brand: input.brand,
@@ -75,6 +100,7 @@ export async function saveProduct(input: ProductInput): Promise<void> {
     gtin: input.gtin ?? null,
     mpn: input.mpn ?? null,
     variantAttributes: input.variantAttributes ?? {},
+    categoryId,
   };
   await getDb()
     .insert(products)
@@ -112,6 +138,7 @@ export async function saveRetailerOffer(input: RetailerOfferInput): Promise<void
     currency: input.price.currency,
     stockStatus: input.stockStatus,
     lastCheckedAt: input.lastCheckedAt,
+    ...(input.publicationState ? { publicationState: input.publicationState } : {}),
   };
   await db
     .insert(retailerOffers)
@@ -165,7 +192,13 @@ export async function getProductPage(slug: string): Promise<ProductPage | null> 
     })
     .from(retailerOffers)
     .innerJoin(retailers, eq(retailers.id, retailerOffers.retailerId))
-    .where(eq(retailerOffers.productId, productId))
+    .where(
+      and(
+        eq(retailerOffers.productId, productId),
+        eq(retailerOffers.publicationState, "published"),
+        or(isNull(retailerOffers.expiresOn), gte(retailerOffers.expiresOn, londonDate())),
+      ),
+    )
     .orderBy(asc(retailerOffers.priceMinor), asc(retailers.name));
 
   return {

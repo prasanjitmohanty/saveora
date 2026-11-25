@@ -48,3 +48,22 @@ A **Retailer Offer** that has not been revalidated within 24 hours. It is exclud
 
 **Expired Offer**:
 A **Retailer Offer** that its source reports as expired or unavailable and that is no longer presented as active.
+
+**Category**:
+A node in the platform's controlled taxonomy (for example Technology › Phones) that organises **Products**; partner category labels are mapped into it rather than shown directly.
+
+**Delivery Region**:
+One of the four UK nations (England, Scotland, Wales, Northern Ireland) to which a **Retailer Offer** can be delivered.
+
+**Editor**:
+A staff member authorised to create, correct, and publish **Products** and **Retailer Offers**. Only Editors can publish; shoppers cannot submit offers.
+_Avoid_: Admin, moderator
+
+**Manual Offer**:
+A **Retailer Offer** entered by an **Editor** rather than supplied by a feed. It must name its source and carry an expiry or recheck date before publication.
+
+**Publication State**:
+Whether a **Retailer Offer** is a draft, published (shown to shoppers), or unpublished (withdrawn from shoppers).
+
+**Audit Trail**:
+The append-only record of which **Editor** changed a **Product** or **Retailer Offer**, what changed, and when.

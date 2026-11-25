@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatMoney } from "./money";
+import { formatMoney, parsePounds } from "./money";
 
 describe("formatMoney", () => {
   it.each([
@@ -14,5 +14,21 @@ describe("formatMoney", () => {
 
   it.each([12.5, -1, Number.NaN, 2 ** 53])("rejects %s as an amount of pence", (amountMinor) => {
     expect(() => formatMoney({ amountMinor, currency: "GBP" })).toThrow(RangeError);
+  });
+});
+
+describe("parsePounds", () => {
+  it.each([
+    ["129.99", 12999],
+    ["£1,299.50", 129950],
+    [" 84 ", 8400],
+    ["0.5", 50],
+    ["7.05", 705],
+  ])("reads %j as %i pence", (input, expected) => {
+    expect(parsePounds(input)).toBe(expected);
+  });
+
+  it.each(["", "abc", "12.345", "-3", "1,2,3.4", "12.", "1e3"])("rejects %j", (input) => {
+    expect(parsePounds(input)).toBeNull();
   });
 });

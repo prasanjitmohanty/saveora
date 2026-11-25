@@ -32,3 +32,16 @@ export function formatMoney(money: Money): string {
   }
   return formatter.format(money.amountMinor / MINOR_UNITS_PER_MAJOR[money.currency]);
 }
+
+/**
+ * Reads an amount typed in pounds (e.g. "129.99", "£1,299.50") as whole pence,
+ * without floating-point arithmetic. Returns null for anything else.
+ */
+export function parsePounds(input: string): number | null {
+  const match = /^£?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$/.exec(input.trim());
+  if (!match) return null;
+  const pounds = Number(match[1]!.replaceAll(",", ""));
+  const pence = Number((match[2] ?? "0").padEnd(2, "0"));
+  const amount = pounds * 100 + pence;
+  return Number.isSafeInteger(amount) ? amount : null;
+}

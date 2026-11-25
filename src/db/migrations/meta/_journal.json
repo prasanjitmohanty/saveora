@@ -8,6 +8,34 @@
       "when": 1795625166210,
       "tag": "0000_create_catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795626220353,
+      "tag": "0001_create_editor_accounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795626482763,
+      "tag": "0002_editor_console_catalog",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795626489169,
+      "tag": "0003_launch_category_taxonomy",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795626489572,
+      "tag": "0004_audit_entries_append_only",
+      "breakpoints": true
     }
   ]
 }

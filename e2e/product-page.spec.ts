@@ -70,6 +70,7 @@ test.describe("Product page", () => {
       externalId: "fell-and-field:FJ-TRS-SL-9",
       stockStatus: "in_stock",
       lastCheckedAt: new Date("2026-11-21T14:05:00Z"),
+      publicationState: "published",
     } as const;
     await saveRetailerOffer({ ...offer, price: { amountMinor: 8495, currency: "GBP" } });
 

@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -10,6 +12,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 
 export const stockStatuses = ["in_stock", "low_stock", "out_of_stock", "preorder", "unknown"] as const;
@@ -17,15 +20,46 @@ export type StockStatus = (typeof stockStatuses)[number];
 
 export const stockStatusEnum = pgEnum("stock_status", stockStatuses);
 
+/** Only `published` Retailer Offers are shown to shoppers. */
+export const publicationStates = ["draft", "published", "unpublished"] as const;
+export type PublicationState = (typeof publicationStates)[number];
+
+export const publicationStateEnum = pgEnum("publication_state", publicationStates);
+
+/** The UK nations a Retailer Offer can deliver to. */
+export const deliveryRegions = ["england", "scotland", "wales", "northern_ireland"] as const;
+export type DeliveryRegion = (typeof deliveryRegions)[number];
+
+export const deliveryRegionEnum = pgEnum("delivery_region", deliveryRegions);
+
 const timestamps = {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 };
 
+/**
+ * The controlled category taxonomy. Launch categories are inserted by a
+ * migration; `parentId` is null for top-level categories.
+ */
+export const categories = pgTable(
+  "categories",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    slug: text("slug").notNull().unique(),
+    name: text("name").notNull(),
+    parentId: uuid("parent_id").references((): AnyPgColumn => categories.id, { onDelete: "restrict" }),
+    position: integer("position").notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [index("categories_parent_id_idx").on(table.parentId)],
+);
+
 export const retailers = pgTable("retailers", {
   id: uuid("id").primaryKey().defaultRandom(),
   slug: text("slug").notNull().unique(),
   name: text("name").notNull(),
+  /** Hostnames (and their subdomains) that the retailer's product URLs may use. */
+  approvedDomains: text("approved_domains").array().notNull().default(sql`'{}'::text[]`),
   ...timestamps,
 });
 
@@ -46,9 +80,11 @@ export const products = pgTable(
       .$type<Record<string, string>>()
       .notNull()
       .default(sql`'{}'::jsonb`),
+    categoryId: uuid("category_id").references(() => categories.id, { onDelete: "restrict" }),
     ...timestamps,
   },
   (table) => [
+    index("products_category_id_idx").on(table.categoryId),
     uniqueIndex("products_gtin_unique").on(table.gtin).where(sql`${table.gtin} is not null`),
     uniqueIndex("products_brand_mpn_unique")
       .on(table.brand, table.mpn)
@@ -78,6 +114,21 @@ export const retailerOffers = pgTable(
     currency: text("currency").notNull().default("GBP"),
     stockStatus: stockStatusEnum("stock_status").notNull().default("unknown"),
     lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }).notNull(),
+    publicationState: publicationStateEnum("publication_state").notNull().default("draft"),
+    retailerUrl: text("retailer_url"),
+    purchaseConditions: text("purchase_conditions"),
+    deliveryRegions: deliveryRegionEnum("delivery_regions").array().notNull().default(sql`'{}'::delivery_region[]`),
+    /** Who or where a manually entered offer came from. */
+    sourceDetails: text("source_details"),
+    expiresOn: date("expires_on", { mode: "string" }),
+    recheckOn: date("recheck_on", { mode: "string" }),
+    /** A "was" price; only stored together with its evidence (source and observation time). */
+    comparisonPriceMinor: integer("comparison_price_minor"),
+    comparisonPriceSource: text("comparison_price_source"),
+    comparisonPriceObservedAt: timestamp("comparison_price_observed_at", { withTimezone: true }),
+    /** Set when an editor doubts that this offer is for exactly this Product. */
+    needsMatchReview: boolean("needs_match_review").notNull().default(false),
+    matchReviewNote: text("match_review_note"),
     ...timestamps,
   },
   (table) => [
@@ -86,5 +137,39 @@ export const retailerOffers = pgTable(
     index("retailer_offers_retailer_id_idx").on(table.retailerId),
     check("retailer_offers_price_minor_non_negative", sql`${table.priceMinor} >= 0`),
     check("retailer_offers_currency_gbp", sql`${table.currency} = 'GBP'`),
+    check(
+      "retailer_offers_comparison_price_evidenced",
+      sql`${table.comparisonPriceMinor} is null or (${table.comparisonPriceMinor} >= 0 and ${table.comparisonPriceSource} is not null and ${table.comparisonPriceObservedAt} is not null)`,
+    ),
+    check(
+      "retailer_offers_published_not_under_review",
+      sql`not (${table.publicationState} = 'published' and ${table.needsMatchReview})`,
+    ),
   ],
+);
+
+export const auditEntityTypes = ["product", "retailer_offer"] as const;
+export type AuditEntityType = (typeof auditEntityTypes)[number];
+
+/**
+ * Append-only record of editorial changes. A database trigger rejects UPDATE,
+ * DELETE and TRUNCATE. The actor is snapshotted so entries outlive accounts.
+ */
+export const auditEntries = pgTable(
+  "audit_entries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+    actorId: text("actor_id").notNull(),
+    actorName: text("actor_name").notNull(),
+    entityType: text("entity_type", { enum: auditEntityTypes }).notNull(),
+    entityId: uuid("entity_id").notNull(),
+    action: text("action").notNull(),
+    /** Changed fields as `{ field: { before, after } }`. */
+    changes: jsonb("changes")
+      .$type<Record<string, { before: unknown; after: unknown }>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+  },
+  (table) => [index("audit_entries_entity_idx").on(table.entityType, table.entityId, table.occurredAt)],
 );
