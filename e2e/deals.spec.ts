@@ -4,7 +4,8 @@ import { closeDb } from "@/db/client";
 import { runFeedSource } from "@/modules/ingestion";
 import { addOffer, createProduct, daysFromToday, uniqueProduct, validOffer } from "./support/console";
 import { signInAsNewEditor } from "./support/editor";
-import { feedRecord, listedName, writeFeed, type FeedRecord } from "./support/feeds";
+import { feedRecord, writeFeed, type FeedRecord } from "./support/feeds";
+import { openListedProduct } from "./support/search";
 
 // Deal Rules come from config/deal-rules.provisional.json (set by playwright.config.ts):
 // Clothing inherits Fashion's PROVISIONAL rule of at least 15% and £5.00, with a
@@ -35,8 +36,7 @@ async function observeDaily(key: string, record: FeedRecord, base: number, fromD
 }
 
 async function openProductPage(page: Page, record: FeedRecord) {
-  await page.goto("/");
-  await page.getByRole("link", { name: listedName(record) }).click();
+  await openListedProduct(page, record);
   await expect(page.getByRole("heading", { level: 1 })).toContainText(record.title);
 }
 

@@ -18,6 +18,7 @@ export const fixtureRetailers: RetailerInput[] = [
   { slug: "northgate-electricals", name: "Northgate Electricals", approvedDomains: ["northgate-electricals.example"] },
   { slug: "harbour-home", name: "Harbour Home", approvedDomains: ["harbourhome.example"] },
   { slug: "kestrel-tech", name: "Kestrel Tech", approvedDomains: ["kestrel-tech.example", "kestrel.example"] },
+  { slug: "canny-outfitters", name: "Canny Outfitters", approvedDomains: ["canny-outfitters.example"] },
 ];
 
 export const fixtureProducts: ProductInput[] = [

@@ -106,13 +106,15 @@ test.describe("Product page", () => {
 });
 
 test.describe("Home page", () => {
-  test("links shoppers to seeded Products", async ({ page }) => {
+  test("finds a seeded Product by name from the search box", async ({ page }) => {
     const response = await page.goto("/");
 
     expect(response?.status()).toBe(200);
     await expect(page).toHaveTitle(/Saveora/);
     await expect(page.locator("html")).toHaveAttribute("lang", "en-GB");
 
+    await page.getByRole("search").getByRole("searchbox").fill("Lumio Aero Wireless Headphones");
+    await page.getByRole("search").getByRole("button", { name: "Search" }).click();
     await page.getByRole("link", { name: "Lumio Aero Wireless Headphones – Midnight Black" }).click();
     await expect(page).toHaveURL(/\/products\/lumio-aero-wireless-headphones-midnight-black$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lumio Aero Wireless Headphones");

@@ -129,3 +129,13 @@ export function describeComparisonEvidence(evidence: ComparisonEvidence): string
     ? `Price observed at ${price} on ${evidenceDateFormat.format(evidence.to)}`
     : `Price observed at ${price} from ${evidenceDateFormat.formatRange(evidence.from, evidence.to)}`;
 }
+
+const regionList = new Intl.ListFormat("en-GB", { style: "long", type: "conjunction" });
+
+/** Where an offer delivers, e.g. "Delivers to England and Wales" or "Delivers across the UK". */
+export function describeDeliveryRegions(regions: readonly DeliveryRegion[]): string {
+  const known = Object.keys(deliveryRegionLabels) as DeliveryRegion[];
+  if (known.every((region) => regions.includes(region))) return "Delivers across the UK";
+  if (!regions.length) return "Delivery regions not stated";
+  return `Delivers to ${regionList.format(known.filter((region) => regions.includes(region)).map((region) => deliveryRegionLabels[region]))}`;
+}

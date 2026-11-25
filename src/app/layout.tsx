@@ -1,11 +1,19 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { siteUrl } from "@/lib/site";
 import "./globals.css";
 
-export const metadata: Metadata = {
-  title: { default: "Saveora – compare UK retailer offers", template: "%s | Saveora" },
-  description: "Compare current prices and availability from UK retailers.",
-};
+// Read SITE_URL when rendering, so canonical URLs follow the deployment's configuration.
+export function generateMetadata(): Metadata {
+  return {
+    metadataBase: siteUrl(),
+    title: { default: "Saveora – verified UK Deals", template: "%s | Saveora" },
+    description: "Verified Deals and current prices from UK retailers.",
+  };
+}
+
+const navLinkClass =
+  "inline-flex min-h-11 items-center font-medium text-brand-700 underline-offset-4 hover:text-brand-800 hover:underline";
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
@@ -18,17 +26,36 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           Skip to main content
         </a>
         <header className="border-b border-slate-200">
-          <div className="mx-auto max-w-4xl px-4 py-4">
-            <Link href="/" className="text-xl font-bold text-brand-700 hover:text-brand-800">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3">
+            <Link href="/" className="inline-flex min-h-11 items-center text-xl font-bold text-brand-700 hover:text-brand-800">
               Saveora
             </Link>
+            <nav aria-label="Main">
+              <ul className="flex flex-wrap gap-x-6">
+                <li>
+                  <Link href="/search" className={navLinkClass}>
+                    All Deals
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/#categories" className={navLinkClass}>
+                    Categories
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/how-we-rank" className={navLinkClass}>
+                    How we rank
+                  </Link>
+                </li>
+              </ul>
+            </nav>
           </div>
         </header>
-        <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-4xl flex-1 px-4 py-8">
+        <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
           {children}
         </main>
         <footer className="border-t border-slate-200">
-          <p className="mx-auto max-w-4xl px-4 py-6 text-sm text-slate-700">
+          <p className="mx-auto max-w-6xl px-4 py-6 text-sm text-slate-700">
             Prices and availability come from retailers and can change at any time.
           </p>
         </footer>

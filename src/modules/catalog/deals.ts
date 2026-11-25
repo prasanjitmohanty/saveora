@@ -65,6 +65,11 @@ export type OfferPricing = {
   freshness: PriceFreshness;
   /** When the current price was last observed; null if it never was. */
   lastVerifiedAt: Date | null;
+  /**
+   * When the platform first observed the current price, in its latest unbroken
+   * run of observations at that price (a Deal's start); null if never observed.
+   */
+  currentPriceSince: Date | null;
   /** The evidenced saving on the current price, whether or not it is large enough for a Deal. */
   verifiedSaving: VerifiedSaving | null;
   isDeal: boolean;
@@ -151,8 +156,11 @@ export function assessOfferPricing(input: OfferPricingInput): OfferPricing {
   const lastVerifiedAt = latest && samePrice(latest.price, currentPrice) ? latest.lastObservedAt : null;
   const freshness: PriceFreshness =
     lastVerifiedAt && now.getTime() - lastVerifiedAt.getTime() <= FRESHNESS_WINDOW_MS ? "fresh" : "stale";
+  let currentRunStart = spans.length;
+  while (currentRunStart > 0 && samePrice(spans[currentRunStart - 1]!.price, currentPrice)) currentRunStart--;
+  const currentPriceSince = lastVerifiedAt ? spans[currentRunStart]!.firstObservedAt : null;
 
-  const unclaimed: OfferPricing = { freshness, lastVerifiedAt, verifiedSaving: null, isDeal: false };
+  const unclaimed: OfferPricing = { freshness, lastVerifiedAt, currentPriceSince, verifiedSaving: null, isDeal: false };
   if (freshness === "stale" || !rule) return unclaimed;
   const evidence = comparisonEvidence(input, rule, spans);
   if (!evidence) return unclaimed;
@@ -167,5 +175,5 @@ export function assessOfferPricing(input: OfferPricingInput): OfferPricing {
     evidence,
   };
   const isDeal = amount >= rule.minSavingPence && amount * 100 >= rule.minSavingPercent * comparison;
-  return { freshness, lastVerifiedAt, verifiedSaving, isDeal };
+  return { freshness, lastVerifiedAt, currentPriceSince, verifiedSaving, isDeal };
 }

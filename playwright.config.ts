@@ -10,6 +10,7 @@ const TEST_DATABASE_URL =
 // configuration, Feed Source configuration (fixture feeds written by the
 // specs under e2e/.feeds/) and Deal Rules. The secret is a fixed test-only value, never a real one.
 const sharedEnv = {
+  SITE_URL: BASE_URL,
   BETTER_AUTH_URL: BASE_URL,
   BETTER_AUTH_SECRET: "e2e-test-only-secret-7Qm4Zr8Vx2Lp9Kd3Nh6Tw1Bc5Fj0GsYe",
   INGESTION_SOURCES_FILE: "e2e/fixtures/ingestion-sources.json",

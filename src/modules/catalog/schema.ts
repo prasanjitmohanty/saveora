@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  customType,
   date,
   index,
   integer,
@@ -37,6 +38,13 @@ export const deliveryRegions = ["england", "scotland", "wales", "northern_irelan
 export type DeliveryRegion = (typeof deliveryRegions)[number];
 
 export const deliveryRegionEnum = pgEnum("delivery_region", deliveryRegions);
+
+/** PostgreSQL full-text search document. */
+const tsvector = customType<{ data: string }>({
+  dataType() {
+    return "tsvector";
+  },
+});
 
 const timestamps = {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -87,10 +95,26 @@ export const products = pgTable(
       .notNull()
       .default(sql`'{}'::jsonb`),
     categoryId: uuid("category_id").references(() => categories.id, { onDelete: "restrict" }),
+    /** Lower-cased "brand name", for exact-name and trigram (partial, misspelt) search. */
+    searchName: text("search_name").generatedAlwaysAs(sql`lower(brand || ' ' || name)`),
+    /**
+     * Full-text search document: identifiers and brand weigh most, then the
+     * name (model and title words), then variant attribute values.
+     */
+    searchVector: tsvector("search_vector").generatedAlwaysAs(
+      sql`setweight(to_tsvector('simple'::regconfig, coalesce(gtin, '') || ' ' || coalesce(mpn, '')), 'A') || setweight(to_tsvector('english'::regconfig, brand), 'A') || setweight(to_tsvector('english'::regconfig, name), 'B') || setweight(jsonb_to_tsvector('english'::regconfig, variant_attributes, '["string"]'::jsonb), 'C')`,
+    ),
     ...timestamps,
   },
   (table) => [
     index("products_category_id_idx").on(table.categoryId),
+    // Search: exact identifiers (GTINs compared as GTIN-14), exact names, full text and trigrams.
+    index("products_gtin14_idx").on(sql`lpad(${table.gtin}, 14, '0')`),
+    index("products_mpn_upper_idx").on(sql`upper(${table.mpn})`),
+    index("products_search_name_idx").on(table.searchName),
+    index("products_name_lower_idx").on(sql`lower(${table.name})`),
+    index("products_search_vector_idx").using("gin", table.searchVector),
+    index("products_search_name_trgm_idx").using("gin", table.searchName.op("gin_trgm_ops")),
     uniqueIndex("products_gtin_unique").on(table.gtin).where(sql`${table.gtin} is not null`),
     uniqueIndex("products_brand_mpn_unique")
       .on(table.brand, table.mpn)
@@ -159,6 +183,10 @@ export const retailerOffers = pgTable(
     uniqueIndex("retailer_offers_source_external_id_unique").on(table.source, table.externalId),
     index("retailer_offers_product_id_idx").on(table.productId),
     index("retailer_offers_retailer_id_idx").on(table.retailerId),
+    // Discovery reads only published offers.
+    index("retailer_offers_published_product_idx")
+      .on(table.productId)
+      .where(sql`${table.publicationState} = 'published'`),
     check("retailer_offers_price_minor_non_negative", sql`${table.priceMinor} >= 0`),
     check("retailer_offers_currency_gbp", sql`${table.currency} = 'GBP'`),
     check(

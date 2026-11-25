@@ -16,6 +16,7 @@ export {
   type ProductPage,
   type ProductSummary,
   type PublicationState,
+  type RetailerLink,
   type RetailerInput,
   type RetailerOfferInput,
   type RetailerOfferView,
@@ -74,10 +75,34 @@ export {
 } from "./deals";
 export { listOfferDealStatuses, type OfferDealStatus } from "./pricing";
 export {
+  availabilityFilters,
+  DEALS_PAGE_SIZE,
+  getCategory,
+  getRetailer,
+  listCategoryTree,
+  listIndexableProducts,
+  searchDeals,
+  type AvailabilityFilter,
+  type CategoryNode,
+  type CategoryPage,
+  type DealListing,
+  type DealSearch,
+  type DealSearchResult,
+  type DiscoveryProduct,
+  type RetailerSummary,
+} from "./discovery";
+export {
+  DEAL_QUALITY_FULL_MARKS_PERCENT,
+  FRESHNESS_HORIZON_DAYS,
+  RANKING_WEIGHTS,
+  type DealSort,
+} from "./ranking";
+export {
   auditActionLabels,
   auditFieldLabels,
   deliveryRegionLabels,
   describeComparisonEvidence,
+  describeDeliveryRegions,
   formatAuditValue,
   publicationStateLabels,
   stockStatusLabels,

@@ -58,6 +58,9 @@ A **Retailer Offer** that has not been revalidated within 24 hours. It is exclud
 **Expired Offer**:
 A **Retailer Offer** that its source reports as expired or unavailable and that is no longer presented as active.
 
+**Merchant Reliability**:
+How consistently a retailer's **Retailer Offers** pass the platform's checks: the share of its published or held-back offers that are published, still supplied and verified within the last 24 hours. One input to the recommended order of **Deals**; commission never is.
+
 **Category**:
 A node in the platform's controlled taxonomy (for example Technology › Phones) that organises **Products**; partner category labels are mapped into it rather than shown directly.
 

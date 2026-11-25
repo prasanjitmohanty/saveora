@@ -9,7 +9,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { getDb } from "@/db/client";
 import { londonDate } from "@/lib/london-time";
 import type { Money } from "@/lib/money";
-import { dealRuleFor, loadDealRules } from "./deal-rules";
+import { dealRuleFor, loadDealRules, type DealRules } from "./deal-rules";
 import { assessOfferPricing, type DealRule, type OfferPricing, type PriceObservationSpan } from "./deals";
 import { categories, priceObservations, products, retailerOffers, retailers } from "./schema";
 
@@ -18,9 +18,19 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** A shopper-visible Retailer Offer with its derived pricing. */
 export type OfferDealStatus = OfferPricing & { offerId: string; productId: string };
 
-const parentCategories = alias(categories, "parent_categories");
+/** The parent of a Product's category (the taxonomy has two levels). */
+export const parentCategories = alias(categories, "parent_categories");
 
-const shopperVisibleOfferColumns = {
+/** Shopper-visible Retailer Offers are published and unexpired (London date). */
+export function isShopperVisible(): SQL {
+  return and(
+    eq(retailerOffers.publicationState, "published"),
+    or(isNull(retailerOffers.expiresOn), gte(retailerOffers.expiresOn, londonDate())),
+  )!;
+}
+
+/** The columns `assessOffers` needs, selected over offers joined to retailers, Products and categories. */
+export const shopperVisibleOfferColumns = {
   id: retailerOffers.id,
   productId: retailerOffers.productId,
   retailerSlug: retailers.slug,
@@ -37,7 +47,7 @@ const shopperVisibleOfferColumns = {
   parentCategorySlug: parentCategories.slug,
 };
 
-type PricedOfferRow = {
+export type PricedOfferRow = {
   id: string;
   priceMinor: number;
   currency: string;
@@ -58,13 +68,7 @@ export function selectShopperVisibleOffers(where?: SQL) {
     .innerJoin(products, eq(products.id, retailerOffers.productId))
     .leftJoin(categories, eq(categories.id, products.categoryId))
     .leftJoin(parentCategories, eq(parentCategories.id, categories.parentId))
-    .where(
-      and(
-        eq(retailerOffers.publicationState, "published"),
-        or(isNull(retailerOffers.expiresOn), gte(retailerOffers.expiresOn, londonDate())),
-        where,
-      ),
-    );
+    .where(and(isShopperVisible(), where));
 }
 
 const spanColumns = {
@@ -77,10 +81,14 @@ const spanColumns = {
 };
 
 /** Derives freshness, verified saving and Deal status for offers at `now`. */
-export async function assessOffers(offers: PricedOfferRow[], now: Date): Promise<Map<string, OfferPricing>> {
+export async function assessOffers(
+  offers: PricedOfferRow[],
+  now: Date,
+  dealRules?: DealRules,
+): Promise<Map<string, OfferPricing>> {
   const assessments = new Map<string, OfferPricing>();
   if (!offers.length) return assessments;
-  const config = await loadDealRules();
+  const config = dealRules ?? (await loadDealRules());
   const rules = new Map<string, DealRule | null>(
     offers.map((offer) => [
       offer.id,

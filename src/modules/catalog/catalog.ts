@@ -1,8 +1,9 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { assertValidMoney, type Money } from "@/lib/money";
 import type { OfferPricing } from "./deals";
-import { assessOffers, selectShopperVisibleOffers } from "./pricing";
+import { assessOffers, parentCategories, selectShopperVisibleOffers } from "./pricing";
+import { checkRetailerUrl } from "./rules";
 import {
   categories,
   products,
@@ -57,19 +58,34 @@ export type ProductDetails = ProductSummary & {
   mpn: string | null;
 };
 
+/**
+ * Where a shopper can buy a Retailer Offer: the retailer's product page on one
+ * of its approved domains. `affiliate` is true when the offer has an Affiliate
+ * Link (attribution is added by the click-through redirect, #10); otherwise it
+ * is a Direct Retailer Link that earns no commission. It never affects order.
+ */
+export type RetailerLink = { url: string; affiliate: boolean };
+
 export type RetailerOfferView = {
   id: string;
   retailer: { slug: string; name: string };
   price: Money;
   stockStatus: StockStatus;
   lastCheckedAt: Date;
+  deliveryRegions: DeliveryRegion[];
+  /** Null when the offer has no retailer URL on an approved domain. */
+  link: RetailerLink | null;
   /** Freshness of the current price, its verified saving and whether it is a Deal. */
   pricing: OfferPricing;
 };
 
 export type ProductPage = {
   product: ProductDetails;
-  /** Published, unexpired Retailer Offers ordered by current price, cheapest first. */
+  category: { slug: string; name: string; parent: { slug: string; name: string } | null } | null;
+  /**
+   * Published, unexpired Retailer Offers ordered by current price, cheapest
+   * first (then retailer name); affiliate status never changes the order.
+   */
   offers: RetailerOfferView[];
 };
 
@@ -177,25 +193,73 @@ export async function getProductPage(slug: string, now: Date = new Date()): Prom
       gtin: products.gtin,
       mpn: products.mpn,
       variantAttributes: products.variantAttributes,
+      categorySlug: categories.slug,
+      categoryName: categories.name,
+      parentCategorySlug: parentCategories.slug,
+      parentCategoryName: parentCategories.name,
     })
     .from(products)
+    .leftJoin(categories, eq(categories.id, products.categoryId))
+    .leftJoin(parentCategories, eq(parentCategories.id, categories.parentId))
     .where(eq(products.slug, slug));
   if (!product) return null;
-  const { id: productId, ...details } = product;
+  const { id: productId, categorySlug, categoryName, parentCategorySlug, parentCategoryName, ...details } = product;
 
-  const offerRows = await selectShopperVisibleOffers(eq(retailerOffers.productId, productId)).orderBy(asc(retailerOffers.priceMinor), asc(retailers.name));
-  const pricing = await assessOffers(offerRows, now);
+  const offerRows = await selectShopperVisibleOffers(eq(retailerOffers.productId, productId)).orderBy(
+    asc(retailerOffers.priceMinor),
+    asc(retailers.name),
+  );
+  const [pricing, links] = await Promise.all([
+    assessOffers(offerRows, now),
+    offerRows.length
+      ? db
+          .select({
+            id: retailerOffers.id,
+            retailerUrl: retailerOffers.retailerUrl,
+            affiliateUrl: retailerOffers.affiliateUrl,
+            deliveryRegions: retailerOffers.deliveryRegions,
+            approvedDomains: retailers.approvedDomains,
+          })
+          .from(retailerOffers)
+          .innerJoin(retailers, eq(retailers.id, retailerOffers.retailerId))
+          .where(
+            inArray(
+              retailerOffers.id,
+              offerRows.map((row) => row.id),
+            ),
+          )
+      : [],
+  ]);
+  const linkRows = new Map(links.map((row) => [row.id, row]));
 
   return {
     product: details,
-    offers: offerRows.map((row) => ({
-      id: row.id,
-      retailer: { slug: row.retailerSlug, name: row.retailerName },
-      price: { amountMinor: row.priceMinor, currency: row.currency as Money["currency"] },
-      stockStatus: row.stockStatus,
-      lastCheckedAt: row.lastCheckedAt,
-      pricing: pricing.get(row.id)!,
-    })),
+    category:
+      categorySlug && categoryName
+        ? {
+            slug: categorySlug,
+            name: categoryName,
+            parent:
+              parentCategorySlug && parentCategoryName ? { slug: parentCategorySlug, name: parentCategoryName } : null,
+          }
+        : null,
+    offers: offerRows.map((row) => {
+      const extra = linkRows.get(row.id)!;
+      const url = extra.retailerUrl?.trim();
+      return {
+        id: row.id,
+        retailer: { slug: row.retailerSlug, name: row.retailerName },
+        price: { amountMinor: row.priceMinor, currency: row.currency as Money["currency"] },
+        stockStatus: row.stockStatus,
+        lastCheckedAt: row.lastCheckedAt,
+        deliveryRegions: extra.deliveryRegions,
+        link:
+          url && checkRetailerUrl(url, extra.approvedDomains) === "ok"
+            ? { url, affiliate: Boolean(extra.affiliateUrl?.trim()) }
+            : null,
+        pricing: pricing.get(row.id)!,
+      };
+    }),
   };
 }
 

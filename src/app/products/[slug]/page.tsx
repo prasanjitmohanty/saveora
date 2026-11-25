@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { cache } from "react";
 import { formatMoney } from "@/lib/money";
 import {
   describeComparisonEvidence,
+  describeDeliveryRegions,
   getProductPage,
   productDisplayName,
   stockStatusLabels,
@@ -13,6 +15,7 @@ import {
   type RetailerOfferView,
   type VerifiedSaving,
 } from "@/modules/catalog";
+import { dateTimeFormat, linkClass } from "../../_components/styles";
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -24,30 +27,46 @@ const loadProductPage = cache(async (slug: string) => {
   return page;
 });
 
+// A Product page is indexable while it has Retailer Offers to compare; without any it isn't informative.
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { product } = await loadProductPage((await params).slug);
+  const { product, offers } = await loadProductPage((await params).slug);
   const name = productDisplayName(product);
   const variant = variantSummary(product);
   return {
     title: variant ? `${name} – ${variant}` : name,
     description: `Compare current prices and availability for ${name} from UK retailers.`,
+    alternates: { canonical: `/products/${product.slug}` },
+    ...(offers.length ? {} : { robots: { index: false, follow: true } }),
   };
 }
 
-const checkedAtFormat = new Intl.DateTimeFormat("en-GB", {
-  dateStyle: "medium",
-  timeStyle: "short",
-  timeZone: "Europe/London",
-});
-
 export default async function ProductPage({ params }: Props) {
-  const { product, offers } = await loadProductPage((await params).slug);
+  const { product, category, offers } = await loadProductPage((await params).slug);
   const details: [term: string, value: string][] = [["Brand", product.brand], ...variantAttributeEntries(product)];
   if (product.gtin) details.push(["GTIN", product.gtin]);
   if (product.mpn) details.push(["Manufacturer part number", product.mpn]);
 
   return (
     <article>
+      {category && (
+        <nav aria-label="Breadcrumb" className="mb-4">
+          <ol className="flex flex-wrap gap-2 text-sm">
+            <li>
+              <Link href="/" className={linkClass}>
+                Home
+              </Link>
+            </li>
+            {[...(category.parent ? [category.parent] : []), category].map((crumb) => (
+              <li key={crumb.slug}>
+                <span aria-hidden="true">› </span>
+                <Link href={`/categories/${crumb.slug}`} className={linkClass}>
+                  {crumb.name}
+                </Link>
+              </li>
+            ))}
+          </ol>
+        </nav>
+      )}
       <h1 className="text-3xl font-bold tracking-tight">{productDisplayName(product)}</h1>
 
       <section aria-labelledby="product-details-heading" className="mt-6">
@@ -71,7 +90,13 @@ export default async function ProductPage({ params }: Props) {
         {offers.length === 0 ? (
           <p className="mt-3 text-slate-700">No retailer offers are currently available for this product.</p>
         ) : (
-          <OffersTable offers={offers} />
+          <>
+            <p className="mt-2 text-slate-700">
+              Each retailer’s offer is listed separately, cheapest first. Only offers marked Deal have a verified saving;
+              the others are shown at their current price. Whether a link earns us commission never changes the order.
+            </p>
+            <OffersTable offers={offers} />
+          </>
         )}
       </section>
     </article>
@@ -101,8 +126,11 @@ function OffersTable({ offers }: { offers: RetailerOfferView[] }) {
             <th scope="col" className="py-2 pr-4 font-semibold">
               Availability
             </th>
-            <th scope="col" className="py-2 font-semibold">
+            <th scope="col" className="py-2 pr-4 font-semibold">
               Last checked
+            </th>
+            <th scope="col" className="py-2 font-semibold">
+              Retailer link
             </th>
           </tr>
         </thead>
@@ -118,16 +146,19 @@ function OffersTable({ offers }: { offers: RetailerOfferView[] }) {
                   {offer.pricing.isDeal && offer.pricing.verifiedSaving && offer.pricing.lastVerifiedAt ? (
                     <DealDetails saving={offer.pricing.verifiedSaving} lastVerifiedAt={offer.pricing.lastVerifiedAt} />
                   ) : (
-                    <>
-                      <span aria-hidden="true">–</span>
-                      <span className="sr-only">No verified saving</span>
-                    </>
+                    <span className="text-sm text-slate-700">No verified saving – current price only</span>
                   )}
                 </td>
               )}
-              <td className="py-3 pr-4">{stockStatusLabels[offer.stockStatus]}</td>
-              <td className="py-3 text-slate-700">
-                <time dateTime={offer.lastCheckedAt.toISOString()}>{checkedAtFormat.format(offer.lastCheckedAt)}</time>
+              <td className="py-3 pr-4">
+                {stockStatusLabels[offer.stockStatus]}
+                <span className="block text-sm text-slate-700">{describeDeliveryRegions(offer.deliveryRegions)}</span>
+              </td>
+              <td className="py-3 pr-4 text-slate-700">
+                <time dateTime={offer.lastCheckedAt.toISOString()}>{dateTimeFormat.format(offer.lastCheckedAt)}</time>
+              </td>
+              <td className="py-3">
+                <RetailerLinkCell offer={offer} />
               </td>
             </tr>
           ))}
@@ -152,7 +183,31 @@ function DealDetails({ saving, lastVerifiedAt }: { saving: VerifiedSaving; lastV
       <p className="text-slate-700">{describeComparisonEvidence(saving.evidence)}</p>
       <p className="text-slate-700">
         Current price verified{" "}
-        <time dateTime={lastVerifiedAt.toISOString()}>{checkedAtFormat.format(lastVerifiedAt)}</time>
+        <time dateTime={lastVerifiedAt.toISOString()}>{dateTimeFormat.format(lastVerifiedAt)}</time>
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Where to buy. Affiliate Links are `rel="sponsored"`; Direct Retailer Links
+ * say they earn no commission. Both open in the same tab.
+ */
+function RetailerLinkCell({ offer }: { offer: RetailerOfferView }) {
+  if (!offer.link) return <span className="text-slate-700">No link available</span>;
+  return (
+    <div className="space-y-1">
+      <a
+        href={offer.link.url}
+        rel={offer.link.affiliate ? "sponsored noopener" : "noopener"}
+        className={`${linkClass} inline-flex min-h-11 items-center`}
+      >
+        View at {offer.retailer.name}
+      </a>
+      <p className="text-sm text-slate-700">
+        {offer.link.affiliate
+          ? "Affiliate link – we may earn commission"
+          : "Direct retailer link – we don’t earn commission"}
       </p>
     </div>
   );

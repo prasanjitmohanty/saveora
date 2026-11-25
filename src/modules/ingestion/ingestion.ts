@@ -18,7 +18,7 @@ import {
   type ImportedOffer,
   type ImportedOfferSummary,
 } from "@/modules/catalog";
-import { FeedError, type FetchedFeed } from "./adapter";
+import { FeedError, type FetchedFeed, type SourceAdapter } from "./adapter";
 import { adapterFor, loadSourceDefinitions, type SourceDefinition } from "./config";
 import { importRejections, importRuns, ingestionSources, type ImportRunStatus } from "./schema";
 import { normaliseSourceRecord, type SourceRecord } from "./source-record";
@@ -254,6 +254,12 @@ export type RunOptions = {
    * publication rules. Run bookkeeping keeps the real time. Defaults to now.
    */
   now?: Date;
+  /**
+   * Seeding seam: fetch through this adapter instead of the source's configured
+   * one (key, mappings and mode still come from configuration), e.g. to replay
+   * a fixture feed's earlier prices in development (`seedDemoDeals`).
+   */
+  adapter?: SourceAdapter;
 };
 
 /**
@@ -280,7 +286,7 @@ export async function runFeedSource(key: string, options: RunOptions = {}): Prom
   };
   let feed: FetchedFeed;
   try {
-    feed = await adapterFor(source).fetch();
+    feed = await (options.adapter ?? adapterFor(source)).fetch();
     if (options.now) feed = { ...feed, fetchedAt: options.now };
   } catch (error) {
     const failureReason = error instanceof FeedError ? error.message : "The feed could not be fetched";

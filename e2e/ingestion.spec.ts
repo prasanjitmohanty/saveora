@@ -6,7 +6,16 @@ import { saveProduct } from "@/modules/catalog";
 import { runFeedSource } from "@/modules/ingestion";
 import { uniqueGtin } from "./support/console";
 import { signInAsNewEditor } from "./support/editor";
-import { feedRecord, harbourHomeRecord, listedName, writeFeed, writeRawFeed, type FeedRecord } from "./support/feeds";
+import {
+  exactName,
+  feedRecord,
+  harbourHomeRecord,
+  listedName,
+  writeFeed,
+  writeRawFeed,
+  type FeedRecord,
+} from "./support/feeds";
+import { openListedProduct, searchFor } from "./support/search";
 
 test.afterAll(async () => {
   await closeDb();
@@ -19,10 +28,9 @@ async function expectNoAxeViolations(page: Page) {
   expect(results.violations).toEqual([]);
 }
 
-/** Opens the public Product page a record's Product is listed under on the home page. */
+/** Opens the public Product page a record's Product is listed under when searched for by name. */
 async function openProductPage(page: Page, record: FeedRecord): Promise<string> {
-  await page.goto("/");
-  await page.getByRole("link", { name: listedName(record) }).click();
+  await openListedProduct(page, record);
   await expect(page.getByRole("heading", { level: 1 })).toContainText(record.title.replace(/^Fjell /, ""));
   return page.url();
 }
@@ -56,8 +64,7 @@ test.describe("Importing Retailer Offers from a Feed Source", () => {
     const result = await runFeedSource("e2e-import");
     expect(result).toMatchObject({ status: "succeeded", counts: { created: 2, rejected: 0, held: 0 } });
 
-    await page.goto("/");
-    await page.getByRole("link", { name: listedName(jacket) }).click();
+    await openListedProduct(page, jacket);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Fjell ${jacket.title}`);
     await expect(page.getByRole("region", { name: "Product details" })).toContainText(jacket.gtin!);
     const rows = offerRows(page);
@@ -90,7 +97,7 @@ test.describe("Importing Retailer Offers from a Feed Source", () => {
       counts: { records: 2, created: 0, updated: 0, unchanged: 2, rejected: 0, missing: 0 },
     });
 
-    await page.goto("/");
+    await searchFor(page, exactName(jacket));
     await expect(page.getByRole("link", { name: listedName(jacket) })).toHaveCount(1);
     await openProductPage(page, jacket);
     await expect(offerRows(page)).toHaveCount(3);
@@ -145,9 +152,10 @@ test.describe("Importing Retailer Offers from a Feed Source", () => {
       counts: { records: 6, created: 1, rejected: 5 },
     });
 
-    await page.goto("/");
+    await searchFor(page, exactName(valid));
     await expect(page.getByRole("link", { name: listedName(valid) })).toBeVisible();
     for (const rejected of [badPrice, euros, refurbished, badGtin]) {
+      await searchFor(page, exactName(rejected));
       await expect(page.getByRole("link", { name: listedName(rejected) })).toHaveCount(0);
     }
 
@@ -280,7 +288,7 @@ test.describe("Importing Retailer Offers from a Feed Source", () => {
     await expect(offerRows(page).nth(1)).toContainText("Northgate Electricals");
     await expect(offerRows(page).nth(1)).toContainText("£89.50");
 
-    await page.goto("/");
+    await searchFor(page, `Fjell Ridge Insulated Jacket ${suffix}`);
     await expect(
       page.getByRole("link", { name: `Fjell Ridge Insulated Jacket ${suffix} – Slate`, exact: true }),
     ).toHaveCount(2);

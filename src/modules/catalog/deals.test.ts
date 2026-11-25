@@ -27,6 +27,7 @@ describe("assessOfferPricing", () => {
     expect(pricing).toEqual({
       freshness: "fresh",
       lastVerifiedAt: NOW,
+      currentPriceSince: ago(9),
       isDeal: true,
       verifiedSaving: {
         currentPrice: gbp(8000),
@@ -107,7 +108,13 @@ describe("assessOfferPricing", () => {
         rule,
         now: NOW,
       });
-      expect(pricing).toEqual({ freshness: "fresh", lastVerifiedAt: NOW, verifiedSaving: null, isDeal: false });
+      expect(pricing).toEqual({
+        freshness: "fresh",
+        lastVerifiedAt: NOW,
+        currentPriceSince: ago(30),
+        verifiedSaving: null,
+        isDeal: false,
+      });
     });
 
     it("never treats a feed-supplied was price (RRP) as evidence", () => {
@@ -239,7 +246,13 @@ describe("assessOfferPricing", () => {
         rule,
         now: NOW,
       });
-      expect(pricing).toEqual({ freshness: "stale", lastVerifiedAt: null, verifiedSaving: null, isDeal: false });
+      expect(pricing).toEqual({
+        freshness: "stale",
+        lastVerifiedAt: null,
+        currentPriceSince: null,
+        verifiedSaving: null,
+        isDeal: false,
+      });
     });
 
     it("recomputes the claim against the newly observed price", () => {
@@ -263,6 +276,19 @@ describe("assessOfferPricing", () => {
         now: NOW,
       });
       expect(pricing).toMatchObject({ freshness: "fresh", verifiedSaving: null, isDeal: false });
+    });
+  });
+
+  describe("current price start", () => {
+    it("dates the current price from the first observation of its latest run, across gaps at that price", () => {
+      const pricing = assessOfferPricing({
+        currentPrice: gbp(8000),
+        observations: [span(8000, 40, 31), span(10000, 30, 10), span(8000, 9, 5), span(8000, 3, 0)],
+        comparisonPrice: null,
+        rule,
+        now: NOW,
+      });
+      expect(pricing.currentPriceSince).toEqual(ago(9));
     });
   });
 
@@ -291,7 +317,7 @@ describe("assessOfferPricing", () => {
 
     it("marks an offer that has never been observed stale", () => {
       const pricing = assessOfferPricing({ currentPrice: gbp(8000), observations: [], comparisonPrice: null, rule, now: NOW });
-      expect(pricing).toEqual({ freshness: "stale", lastVerifiedAt: null, verifiedSaving: null, isDeal: false });
+      expect(pricing).toEqual({ freshness: "stale", lastVerifiedAt: null, currentPriceSince: null, verifiedSaving: null, isDeal: false });
     });
   });
 });

@@ -19,6 +19,34 @@
         "Electronics > TV & Home Cinema": "tvs",
         "Home > Kitchen Appliances": "home-appliances"
       }
+    },
+    {
+      "key": "demo-fixture-feed",
+      "name": "Demo fixture feed",
+      "enabled": true,
+      "adapter": {
+        "type": "fixture-file",
+        "path": "src/modules/ingestion/feeds/demo-feed.json"
+      },
+      "mode": "full",
+      "retailers": {
+        "1001": "northgate-electricals",
+        "1002": "harbour-home",
+        "1003": "kestrel-tech",
+        "1004": "canny-outfitters"
+      },
+      "categories": {
+        "Phones": "phones",
+        "Computing > Laptops": "computers",
+        "TV & Audio > Televisions": "tvs",
+        "Audio > Speakers": "technology",
+        "Kitchen": "home-appliances",
+        "DIY > Power Tools": "tools",
+        "Clothing > Coats": "clothing",
+        "Clothing > Knitwear": "clothing",
+        "Footwear": "shoes",
+        "Accessories": "accessories"
+      }
     }
   ]
 }

@@ -71,6 +71,20 @@
       "when": 1795629382591,
       "tag": "0009_require_comparison_price_origin",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795630175634,
+      "tag": "0010_enable_pg_trgm",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795630189591,
+      "tag": "0011_product_search",
+      "breakpoints": true
     }
   ]
 }

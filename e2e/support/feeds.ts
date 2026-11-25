@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { runFeedSource } from "@/modules/ingestion";
 import { uniqueGtin } from "./console";
 
 /** One record in a `saveora-fixture-feed/v1` feed (see src/modules/ingestion/fixture-feed.ts). */
@@ -87,4 +88,39 @@ export async function writeRawFeed(sourceKey: string, content: string): Promise<
 /** The name a Product created from a record is listed under on the home page. */
 export function listedName(record: FeedRecord): RegExp {
   return new RegExp(`^${record.brand} ${record.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( –|$)`);
+}
+
+const DAY_MS = 86_400_000;
+
+/** A record offered at `wasPrice` until `droppedDaysAgo` days ago (default 0: in the latest run), then at `price`. */
+export type PriceHistory = { record: FeedRecord; wasPrice: string; price: string; droppedDaysAgo?: number };
+
+/**
+ * Seeds Price Observations through real Import Runs at past times: one run a
+ * day, starting early enough that every earlier price is established for 15
+ * days under the PROVISIONAL Deal Rules, ending with a run at `base` (now).
+ * A record whose price drop clears its category's Deal Rule becomes a Deal.
+ */
+export async function importPriceHistory(key: string, histories: PriceHistory[], base = Date.now()): Promise<void> {
+  const start = 15 + Math.max(0, ...histories.map((history) => history.droppedDaysAgo ?? 0));
+  for (let days = start; days >= 0; days--) {
+    await writeFeed(
+      key,
+      histories.map(({ record, wasPrice, price, droppedDaysAgo = 0 }) => ({
+        ...record,
+        price: days > droppedDaysAgo ? wasPrice : price,
+      })),
+    );
+    const result = await runFeedSource(key, { now: new Date(base - days * DAY_MS) });
+    if (result.status !== "succeeded" || result.counts.rejected || result.counts.held) {
+      throw new Error(`Import Run of ${key} did not import every record: ${JSON.stringify(result)}`);
+    }
+  }
+}
+
+/** The search query that names a record's Product exactly ("Brand Title", without repeating the brand). */
+export function exactName(record: FeedRecord): string {
+  return record.title.toLowerCase().startsWith(`${record.brand.toLowerCase()} `)
+    ? record.title
+    : `${record.brand} ${record.title}`;
 }
