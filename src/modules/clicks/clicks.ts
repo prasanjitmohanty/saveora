@@ -1,12 +1,13 @@
 // Click-through: validating a Retailer Offer's link when a shopper follows it,
 // recording an anonymous Outbound Click, and reading clicks back.
 import { randomUUID } from "node:crypto";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
+import { londonLocalToInstant } from "@/lib/london-time";
 import { getOfferLinkTargets, type OfferLinkTarget } from "@/modules/catalog";
 import { getAffiliateProgram, type AffiliateProgram } from "@/modules/ingestion";
 import { chooseOfferLink, destinationFor, type OfferLink, type UnavailableReason } from "./links";
-import { outboundClicks, type LinkKind } from "./schema";
+import { outboundClickDailyCounts, outboundClicks, type LinkKind } from "./schema";
 
 /** The first-party click-through path for a Retailer Offer. */
 export function clickThroughPath(offerId: string): string {
@@ -146,4 +147,127 @@ export function isSpeculativeRequest(headers: Headers): boolean {
     .join(";")
     .toLowerCase();
   return /\b(prefetch|prerender|preview)\b/.test(purpose);
+}
+
+export type ClickReferenceMatch = {
+  clickReference: string;
+  offerId: string;
+  retailerId: string;
+  feedSourceKey: string | null;
+};
+
+/**
+ * Resolves opaque per-click references back to their anonymous offer/retailer
+ * metadata while raw rows remain within the 90-day window.
+ */
+export async function lookupClickReferences(
+  references: readonly string[],
+): Promise<Map<string, ClickReferenceMatch>> {
+  const unique = [...new Set(references.map((value) => value.trim()).filter(Boolean))];
+  if (!unique.length) return new Map();
+  const rows = await getDb()
+    .select({
+      clickReference: outboundClicks.clickReference,
+      offerId: outboundClicks.offerId,
+      retailerId: outboundClicks.retailerId,
+      feedSourceKey: outboundClicks.feedSourceKey,
+    })
+    .from(outboundClicks)
+    .where(inArray(outboundClicks.clickReference, unique));
+  return new Map(
+    rows
+      .filter((row): row is typeof row & { clickReference: string } => row.clickReference !== null)
+      .map((row) => [row.clickReference, row]),
+  );
+}
+
+export type OutboundClickBreakdown = {
+  retailerId: string;
+  feedSourceKey: string | null;
+  affiliateClicks: number;
+  directClicks: number;
+  totalClicks: number;
+};
+
+export type OutboundClickSummary = {
+  affiliateClicks: number;
+  directClicks: number;
+  totalClicks: number;
+  byRetailerAndSource: OutboundClickBreakdown[];
+};
+
+/**
+ * Aggregates qualified outbound clicks across both raw `outbound_clicks` and
+ * rolled-up `outbound_click_daily_counts` for an optional London calendar date
+ * range (`YYYY-MM-DD`, inclusive). Because raw rows and rolled-up days are
+ * disjoint, every click is counted exactly once.
+ */
+export async function summariseOutboundClicks(
+  options: { periodStart?: string; periodEnd?: string } = {},
+): Promise<OutboundClickSummary> {
+  const rawConditions: SQL[] = [];
+  const dailyConditions: SQL[] = [];
+  if (options.periodStart) {
+    const startInstant = londonLocalToInstant(`${options.periodStart}T00:00`);
+    if (startInstant) rawConditions.push(gte(outboundClicks.clickedAt, startInstant));
+    dailyConditions.push(gte(outboundClickDailyCounts.day, options.periodStart));
+  }
+  if (options.periodEnd) {
+    // Inclusive end date: strictly before next London midnight (approx +24h; exact via next calendar day).
+    const [y, m, d] = options.periodEnd.split("-").map(Number);
+    const nextDay = new Date(Date.UTC(y!, m! - 1, d! + 1)).toISOString().slice(0, 10);
+    const endExclusive = londonLocalToInstant(`${nextDay}T00:00`);
+    if (endExclusive) rawConditions.push(sql`${outboundClicks.clickedAt} < ${endExclusive}`);
+    dailyConditions.push(lte(outboundClickDailyCounts.day, options.periodEnd));
+  }
+
+  const db = getDb();
+  const [rawRows, dailyRows] = await Promise.all([
+    db
+      .select({
+        retailerId: outboundClicks.retailerId,
+        feedSourceKey: outboundClicks.feedSourceKey,
+        linkKind: outboundClicks.linkKind,
+        clicks: sql<number>`count(*)::int`.mapWith(Number),
+      })
+      .from(outboundClicks)
+      .where(rawConditions.length ? and(...rawConditions) : undefined)
+      .groupBy(outboundClicks.retailerId, outboundClicks.feedSourceKey, outboundClicks.linkKind),
+    db
+      .select({
+        retailerId: outboundClickDailyCounts.retailerId,
+        feedSourceKey: outboundClickDailyCounts.feedSourceKey,
+        linkKind: outboundClickDailyCounts.linkKind,
+        clicks: sql<number>`coalesce(sum(${outboundClickDailyCounts.clicks}), 0)::int`.mapWith(Number),
+      })
+      .from(outboundClickDailyCounts)
+      .where(dailyConditions.length ? and(...dailyConditions) : undefined)
+      .groupBy(outboundClickDailyCounts.retailerId, outboundClickDailyCounts.feedSourceKey, outboundClickDailyCounts.linkKind),
+  ]);
+
+  let affiliateClicks = 0;
+  let directClicks = 0;
+  const buckets = new Map<string, OutboundClickBreakdown>();
+  for (const row of [...rawRows, ...dailyRows]) {
+    if (row.linkKind === "affiliate") affiliateClicks += row.clicks;
+    else directClicks += row.clicks;
+    const key = `${row.retailerId}::${row.feedSourceKey ?? ""}`;
+    const bucket = buckets.get(key) ?? {
+      retailerId: row.retailerId,
+      feedSourceKey: row.feedSourceKey,
+      affiliateClicks: 0,
+      directClicks: 0,
+      totalClicks: 0,
+    };
+    if (row.linkKind === "affiliate") bucket.affiliateClicks += row.clicks;
+    else bucket.directClicks += row.clicks;
+    bucket.totalClicks += row.clicks;
+    buckets.set(key, bucket);
+  }
+  return {
+    affiliateClicks,
+    directClicks,
+    totalClicks: affiliateClicks + directClicks,
+    byRetailerAndSource: [...buckets.values()],
+  };
 }

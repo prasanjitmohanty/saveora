@@ -141,6 +141,13 @@
       "when": 1795642321937,
       "tag": "0019_offer_freshness_and_reports",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795643118187,
+      "tag": "0020_affiliate_commissions",
+      "breakpoints": true
     }
   ]
 }

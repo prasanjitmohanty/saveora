@@ -4,7 +4,7 @@
 //
 // Only the fixture file adapter exists: no affiliate network is approved yet
 // (#3). A network adapter is added once one is (see ./adapter.ts).
-export { getAffiliateProgram, type AffiliateProgram } from "./affiliate-programs";
+export { getAffiliateProgram, listAffiliatePrograms, type AffiliateProgram } from "./affiliate-programs";
 export { FeedError, type FeedEntry, type FetchedFeed, type SourceAdapter } from "./adapter";
 export { DEFAULT_SOURCES_FILE, type SourceDefinition } from "./config";
 export { FIXTURE_FEED_FORMAT } from "./fixture-feed";

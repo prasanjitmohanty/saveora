@@ -11,6 +11,7 @@ export const metadata: Metadata = { title: "Console home" };
 export default async function ConsoleHomePage() {
   const editor = await requireEditor("console:view");
   const canEditCatalog = editorCan(editor, "catalog:edit");
+  const canViewReporting = editorCan(editor, "reporting:view");
   const products = canEditCatalog ? await listProductsForConsole() : [];
 
   return (
@@ -20,6 +21,14 @@ export default async function ConsoleHomePage() {
       {canEditCatalog ? (
         <p className="mt-2 text-slate-700">
           Create and maintain Products and their Retailer Offers. Only published offers are shown to shoppers.
+        </p>
+      ) : canViewReporting ? (
+        <p className="mt-2 text-slate-700">
+          Use{" "}
+          <Link href="/editor/reporting" className={linkClass}>
+            Owner reporting
+          </Link>{" "}
+          to review qualified outbound clicks, Confirmed Affiliate Earnings, offer freshness, and report quality.
         </p>
       ) : (
         <p className="mt-2 text-slate-700">

@@ -4,6 +4,7 @@
 export {
   getProductPage,
   listProducts,
+  listRetailersWithIds,
   productDisplayName,
   saveProduct,
   saveRetailer,

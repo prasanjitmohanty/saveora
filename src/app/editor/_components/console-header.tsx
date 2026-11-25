@@ -45,6 +45,13 @@ export function ConsoleHeader({ editor }: { editor: Editor }) {
               </Link>
             </li>
           )}
+          {editorCan(editor, "reporting:view") && (
+            <li>
+              <Link href="/editor/reporting" className={linkClass}>
+                Owner reporting
+              </Link>
+            </li>
+          )}
         </ul>
       </nav>
       <div className="flex flex-wrap items-center gap-4">

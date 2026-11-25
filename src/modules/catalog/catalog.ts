@@ -449,6 +449,14 @@ export function variantSummary(product: Pick<ProductSummary, "variantAttributes"
     .join(", ");
 }
 
+/** All retailers with their stable ids, for cross-module reporting and reconciliation. */
+export async function listRetailersWithIds(): Promise<{ id: string; slug: string; name: string }[]> {
+  return getDb()
+    .select({ id: retailers.id, slug: retailers.slug, name: retailers.name })
+    .from(retailers)
+    .orderBy(asc(retailers.name));
+}
+
 export type CatalogFreshnessSummary = {
   publishedOffers: number;
   freshOffers: number;

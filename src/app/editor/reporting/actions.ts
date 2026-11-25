@@ -1,0 +1,46 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { importCommissionReport, type RejectedCommissionRow } from "@/modules/reporting";
+import { actorFor } from "../_lib/actor";
+import { stringValue } from "../_lib/form-state";
+import { requireEditor } from "../_lib/require-editor";
+
+export type CommissionImportFormState = {
+  error?: string;
+  imported?: {
+    feedSourceKey: string;
+    periodStart: string;
+    periodEnd: string;
+    counts: { records: number; created: number; updated: number; unchanged: number; rejected: number };
+    rejected: RejectedCommissionRow[];
+  };
+};
+
+export async function importCommissionReportAction(
+  _state: CommissionImportFormState,
+  formData: FormData,
+): Promise<CommissionImportFormState> {
+  const editor = await requireEditor("commissions:import");
+  const sourceKey = stringValue(formData, "sourceKey");
+  const reportJson = stringValue(formData, "reportJson");
+  if (!sourceKey.trim()) return { error: "Select a Feed Source." };
+  if (!reportJson.trim()) return { error: "Paste a commission report JSON payload." };
+
+  const result = await importCommissionReport({
+    sourceKey,
+    reportJson,
+    actor: actorFor(editor),
+  });
+  if (!result.ok) return { error: result.error };
+  revalidatePath("/editor/reporting");
+  return {
+    imported: {
+      feedSourceKey: result.feedSourceKey,
+      periodStart: result.periodStart,
+      periodEnd: result.periodEnd,
+      counts: result.counts,
+      rejected: result.rejected,
+    },
+  };
+}

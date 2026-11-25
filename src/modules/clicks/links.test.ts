@@ -5,7 +5,9 @@ import { chooseOfferLink, destinationFor, type LinkCandidate } from "./links";
 
 const program: AffiliateProgram = {
   sourceKey: "pilot-fixture-feed",
+  sourceName: "Pilot fixture feed",
   retailerSlugs: ["northgate-electricals", "harbour-home"],
+  advertiserRetailers: { "1001": "northgate-electricals", "1002": "harbour-home" },
   trackingDomains: ["track.fixture-network.example"],
   clickReferenceParameter: "clickref",
 };

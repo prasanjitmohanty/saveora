@@ -8,10 +8,15 @@ export {
   isSpeculativeRequest,
   listOfferLinks,
   listOutboundClicks,
+  lookupClickReferences,
+  summariseOutboundClicks,
+  type ClickReferenceMatch,
   type ClickThrough,
   type FollowOptions,
   type OfferLinkView,
   type OutboundClick,
+  type OutboundClickBreakdown,
+  type OutboundClickSummary,
 } from "./clicks";
 export {
   RAW_CLICK_RETENTION_DAYS,
