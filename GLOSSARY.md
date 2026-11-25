@@ -1,0 +1,50 @@
+# Deal Discovery
+
+The platform helps UK consumers discover retailer offers that qualify as worthwhile deals.
+
+## Language
+
+**Retailer Offer**:
+A purchasable offer for a **Product** from one retailer, with its own price, stock, purchase conditions, and delivery availability.
+
+**Deal**:
+A qualification on a **Retailer Offer** that meets a category-specific value threshold based on verified relative and absolute savings. A comparison price must have a traceable source and timestamp; without that evidence, show the current price without a savings claim.
+
+**Product**:
+A distinct item or variant that may be available through multiple **Retailer Offers**. Treat offers as the same **Product** only when stable identifiers and compatible variant attributes establish an exact match; title similarity alone is insufficient.
+
+**Coupon Code**:
+A code and eligibility condition attached to a **Retailer Offer** that a shopper must enter or apply to receive a promotion, distinct from a reduction already reflected in the displayed price.
+
+**Bundle**:
+A **Retailer Offer** whose purchase combines multiple products or quantities as one purchasable unit.
+
+**Retailer Cashback**:
+A retailer-funded amount returned to a shopper under stated eligibility and redemption terms, distinct from an immediate price reduction.
+
+**Affiliate Disclosure**:
+A notice that the platform may earn commission when a shopper follows an affiliate link.
+
+**Affiliate Link**:
+A retailer-bound URL associated with a **Retailer Offer** and affiliate program that attributes a shopper's purchase to the platform's affiliate relationship.
+
+**Direct Retailer Link**:
+A retailer-bound URL that does not attribute a shopper's purchase to an affiliate relationship.
+
+**Affiliate Click**:
+An anonymous record of a shopper following an **Affiliate Link**, associated with its **Retailer Offer**, retailer, network, and time.
+
+**Affiliate Commission**:
+A commission attributed by an affiliate network to a shopper's purchase; it may be pending, approved, or reversed.
+
+**Confirmed Affiliate Earnings**:
+Approved **Affiliate Commissions** after later reversals have been subtracted.
+
+**Price Observation**:
+A price recorded for a **Retailer Offer** at a particular time, together with the source that provided it.
+
+**Stale Offer**:
+A **Retailer Offer** that has not been revalidated within 24 hours. It is excluded from active deal discovery and may remain visible only as explicitly unverified.
+
+**Expired Offer**:
+A **Retailer Offer** that its source reports as expired or unavailable and that is no longer presented as active.
