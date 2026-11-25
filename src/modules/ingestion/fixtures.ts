@@ -33,6 +33,8 @@ const demoPriceHistory: Record<string, { earlierPrice: string; droppedDaysAgo: n
   "DM-SOUNDWAVE-HH": { earlierPrice: "79.99", droppedDaysAgo: 3 },
   "DM-MIXER-HH": { earlierPrice: "249.00", droppedDaysAgo: 5 },
   "DM-GRINDER-NG": { earlierPrice: "69.00", droppedDaysAgo: 0 },
+  // A Bundle, compared only with its own earlier price.
+  "DM-GRINDER-TWIN-NG": { earlierPrice: "119.00", droppedDaysAgo: 2 },
   "DM-DRILL-KT": { earlierPrice: "119.00", droppedDaysAgo: 6 },
   "DM-JACKET-CN": { earlierPrice: "120.00", droppedDaysAgo: 2 },
   // 5% off: a price drop too small for a Deal.

@@ -8,9 +8,18 @@ import { isCalendarDate, londonDate, londonLocalToInstant } from "@/lib/london-t
 import { parsePounds } from "@/lib/money";
 import { recordPriceObservation } from "./observations";
 import { penceToPounds, toLondonLocalInput } from "./presentation";
+import {
+  parsePromotionValue,
+  stackabilities,
+  type CashbackTerms,
+  type CouponEligibility,
+  type CouponTerms,
+  type PromotionValue,
+} from "./promotions";
 import { checkRetailerUrl, normaliseGtin } from "./rules";
 import {
   auditEntries,
+  bundleItems,
   categories,
   deliveryRegions,
   products,
@@ -44,11 +53,20 @@ function auditable(value: unknown): unknown {
   return value;
 }
 
+/** JSON with object keys sorted, so values read back from jsonb (which reorders keys) compare equal. */
+export function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, entry: unknown) =>
+    entry && typeof entry === "object" && !Array.isArray(entry)
+      ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : entry,
+  );
+}
+
 function diff(before: Record<string, unknown>, after: Record<string, unknown>): Changes {
   const changes: Changes = {};
   for (const [field, value] of Object.entries(after)) {
     const [from, to] = [auditable(before[field]), auditable(value)];
-    if (JSON.stringify(from) !== JSON.stringify(to)) changes[field] = { before: from, after: to };
+    if (canonical(from) !== canonical(to)) changes[field] = { before: from, after: to };
   }
   return changes;
 }
@@ -131,6 +149,8 @@ export type ProductDraft = {
   gtin: string;
   mpn: string;
   categorySlug: string;
+  /** Only for a Bundle: one included Product per line, as a quantity and its GTIN (or Product slug), like `2 × 5012345678900`. */
+  bundleItems: string;
 };
 
 export type ProductReference = { id: string; displayName: string };
@@ -138,7 +158,10 @@ export type ProductReference = { id: string; displayName: string };
 export type SaveProductResult =
   { ok: true; productId: string } | { ok: false; errors: FieldErrors; existingProduct?: ProductReference };
 
-const productFieldOrder = ["brand", "name", "variantAttributes", "gtin", "mpn", "category"] as const;
+const productFieldOrder = ["brand", "name", "variantAttributes", "gtin", "mpn", "category", "bundleItems"] as const;
+
+/** One line of a Bundle's contents, resolved to the Product it includes. */
+type BundleLine = { itemProductId: string; quantity: number; label: string };
 
 type ProductValues = {
   brand: string;
@@ -148,6 +171,7 @@ type ProductValues = {
   mpn: string | null;
   categoryId: string;
   categoryName: string;
+  bundleItems: BundleLine[];
 };
 
 function parseVariantAttributes(text: string): Record<string, string> | null {
@@ -166,8 +190,91 @@ function parseVariantAttributes(text: string): Record<string, string> | null {
   return attributes;
 }
 
+function bundleLineLabel(quantity: number, product: { brand: string; name: string; variantAttributes: Record<string, string> }) {
+  const variant = Object.entries(product.variantAttributes)
+    .sort(([a], [b]) => a.localeCompare(b, "en-GB"))
+    .map(([, value]) => value)
+    .join(", ");
+  return `${quantity} × ${product.brand} ${product.name}${variant ? ` – ${variant}` : ""}`;
+}
+
+/**
+ * Resolves a Bundle's contents, one `quantity × GTIN` (or Product slug) per
+ * line, to existing Products. A Bundle includes more than one item, never
+ * itself or another Bundle, and a Product included in a Bundle can't be one.
+ */
+async function validateBundleItems(
+  text: string,
+  productId: string | undefined,
+): Promise<{ items: BundleLine[]; error?: undefined } | { error: string }> {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (!lines.length) return { items: [] };
+  const db = getDb();
+  const problems: string[] = [];
+  const items: BundleLine[] = [];
+  for (const [index, line] of lines.entries()) {
+    const label = `Line ${index + 1}`;
+    const match = /^(?:(\d{1,3})\s*[×xX*]\s*)?(\S+)$/.exec(line);
+    if (!match) {
+      problems.push(`${label}: enter a quantity and a GTIN, like 2 × 5012345678900`);
+      continue;
+    }
+    const quantity = match[1] ? Number(match[1]) : 1;
+    if (quantity < 1 || quantity > 99) problems.push(`${label}: the quantity must be from 1 to 99`);
+    const reference = match[2]!;
+    const isGtin = /^\d+$/.test(reference);
+    const gtin = isGtin ? normaliseGtin(reference) : null;
+    if (isGtin && !gtin) {
+      problems.push(`${label}: ${reference} isn’t a valid GTIN`);
+      continue;
+    }
+    const [product] = await db
+      .select({
+        id: products.id,
+        brand: products.brand,
+        name: products.name,
+        variantAttributes: products.variantAttributes,
+      })
+      .from(products)
+      .where(gtin ? sql`lpad(${products.gtin}, 14, '0') = lpad(${gtin}, 14, '0')` : eq(products.slug, reference));
+    if (!product) {
+      problems.push(isGtin ? `${label}: no Product has GTIN ${reference}` : `${label}: no Product has the slug ${reference}`);
+      continue;
+    }
+    const name = `${product.brand} ${product.name}`;
+    if (product.id === productId) {
+      problems.push(`${label}: a Bundle can’t include itself`);
+      continue;
+    }
+    const [nested] = await db
+      .select({ id: bundleItems.itemProductId })
+      .from(bundleItems)
+      .where(eq(bundleItems.bundleProductId, product.id))
+      .limit(1);
+    if (nested) problems.push(`${label}: ${name} is a Bundle, and Bundles can’t include other Bundles`);
+    else if (items.some((item) => item.itemProductId === product.id)) problems.push(`${label}: ${name} is already listed`);
+    else items.push({ itemProductId: product.id, quantity, label: bundleLineLabel(quantity, product) });
+  }
+  if (!problems.length && items.length === 1 && items[0]!.quantity === 1) {
+    problems.push("A Bundle must include more than one item, or more than one of an item");
+  }
+  if (productId) {
+    const [includedIn] = await db
+      .select({ id: bundleItems.bundleProductId })
+      .from(bundleItems)
+      .where(eq(bundleItems.itemProductId, productId))
+      .limit(1);
+    if (includedIn) problems.unshift("This Product is included in a Bundle, so it can’t be one");
+  }
+  return problems.length ? { error: problems.join(". ") } : { items };
+}
+
 async function validateProductDraft(
   draft: ProductDraft,
+  productId?: string,
 ): Promise<{ values: ProductValues; errors?: undefined } | { errors: FieldErrors }> {
   const errors: FieldErrors = {};
   const brand = draft.brand.trim();
@@ -198,11 +305,23 @@ async function validateProductDraft(
     : [];
   if (!category) errors.category = "Select a category";
 
-  if (Object.keys(errors).length || !variantAttributes || !category) {
+  const bundle = await validateBundleItems(draft.bundleItems, productId);
+  if (bundle.error !== undefined) errors.bundleItems = bundle.error;
+
+  if (Object.keys(errors).length || !variantAttributes || !category || bundle.error !== undefined) {
     return { errors: ordered(errors, productFieldOrder) };
   }
   return {
-    values: { brand, name, variantAttributes, gtin, mpn, categoryId: category.id, categoryName: category.name },
+    values: {
+      brand,
+      name,
+      variantAttributes,
+      gtin,
+      mpn,
+      categoryId: category.id,
+      categoryName: category.name,
+      bundleItems: bundle.items,
+    },
   };
 }
 
@@ -289,7 +408,21 @@ function productAuditValues(values: ProductValues) {
     gtin: values.gtin,
     mpn: values.mpn,
     category: values.categoryName,
+    bundleItems: values.bundleItems.map((item) => item.label),
   };
+}
+
+async function replaceBundleItems(tx: Transaction, productId: string, items: BundleLine[]): Promise<void> {
+  await tx.delete(bundleItems).where(eq(bundleItems.bundleProductId, productId));
+  if (!items.length) return;
+  await tx.insert(bundleItems).values(
+    items.map((item, position) => ({
+      bundleProductId: productId,
+      itemProductId: item.itemProductId,
+      quantity: item.quantity,
+      position,
+    })),
+  );
 }
 
 /**
@@ -318,6 +451,7 @@ export async function createProduct(draft: ProductDraft, actor: Actor): Promise<
         categoryId: values.categoryId,
       })
       .returning({ id: products.id });
+    await replaceBundleItems(tx, created!.id, values.bundleItems);
     await recordAudit(tx, actor, "product", created!.id, "created", diff({}, productAuditValues(values)));
     return created!.id;
   });
@@ -327,7 +461,7 @@ export async function createProduct(draft: ProductDraft, actor: Actor): Promise<
 export async function updateProduct(productId: string, draft: ProductDraft, actor: Actor): Promise<SaveProductResult> {
   const current = await getProductForEditing(productId);
   if (!current) return { ok: false, errors: { brand: "This Product no longer exists" } };
-  const validation = await validateProductDraft(draft);
+  const validation = await validateProductDraft(draft, productId);
   if (validation.errors) return { ok: false, errors: validation.errors };
   const { values } = validation;
   const match = await findIdentifierMatch(values, productId);
@@ -346,6 +480,7 @@ export async function updateProduct(productId: string, draft: ProductDraft, acto
         updatedAt: sql`now()`,
       })
       .where(eq(products.id, productId));
+    await replaceBundleItems(tx, productId, values.bundleItems);
     const changes = diff(
       {
         brand: current.brand,
@@ -354,6 +489,7 @@ export async function updateProduct(productId: string, draft: ProductDraft, acto
         gtin: current.gtin,
         mpn: current.mpn,
         category: current.categoryName,
+        bundleItems: current.bundleItems.map((item) => item.label),
       },
       productAuditValues(values),
     );
@@ -382,6 +518,8 @@ export type ProductForEditing = {
   categorySlug: string | null;
   categoryName: string | null;
   offers: ConsoleOfferSummary[];
+  /** A Bundle's contents: each line's quantity, the GTIN (or slug) it is entered by, and its label. */
+  bundleItems: { quantity: number; reference: string; label: string }[];
 };
 
 export async function getProductForEditing(productId: string): Promise<ProductForEditing | null> {
@@ -416,7 +554,28 @@ export async function getProductForEditing(productId: string): Promise<ProductFo
     .innerJoin(retailers, eq(retailers.id, retailerOffers.retailerId))
     .where(eq(retailerOffers.productId, productId))
     .orderBy(asc(retailers.name), asc(retailerOffers.createdAt));
-  return { ...product, offers };
+  const contents = await db
+    .select({
+      quantity: bundleItems.quantity,
+      slug: products.slug,
+      gtin: products.gtin,
+      brand: products.brand,
+      name: products.name,
+      variantAttributes: products.variantAttributes,
+    })
+    .from(bundleItems)
+    .innerJoin(products, eq(products.id, bundleItems.itemProductId))
+    .where(eq(bundleItems.bundleProductId, productId))
+    .orderBy(asc(bundleItems.position));
+  return {
+    ...product,
+    offers,
+    bundleItems: contents.map((item) => ({
+      quantity: item.quantity,
+      reference: item.gtin ?? item.slug,
+      label: bundleLineLabel(item.quantity, item),
+    })),
+  };
 }
 
 export type ConsoleProductSummary = {
@@ -470,7 +629,56 @@ export type OfferDraft = {
   comparisonPriceSource: string;
   /** London wall-clock time, `YYYY-MM-DDTHH:mm`. */
   comparisonPriceObservedAt: string;
+  couponCode: string;
+  /** An amount like "5.00" or a whole percentage like "10%". */
+  couponReduction: string;
+  couponMinimumSpend: string;
+  /** `everyone`, `restricted` or `not_stated`. */
+  couponEligibility: string;
+  couponRestriction: string;
+  /** `yes`, `no` or `not_stated`. */
+  couponStackable: string;
+  couponTerms: string;
+  couponExpiresOn: string;
+  couponSource: string;
+  cashbackAmount: string;
+  cashbackEligibility: string;
+  cashbackRedemption: string;
+  cashbackExpiresOn: string;
+  cashbackSource: string;
 };
+
+/** An offer form with nothing entered. */
+export function blankOfferDraft(): OfferDraft {
+  return {
+    retailerSlug: "",
+    price: "",
+    stockStatus: "",
+    retailerUrl: "",
+    deliveryRegions: [],
+    purchaseConditions: "",
+    sourceDetails: "",
+    expiresOn: "",
+    recheckOn: "",
+    comparisonPrice: "",
+    comparisonPriceSource: "",
+    comparisonPriceObservedAt: "",
+    couponCode: "",
+    couponReduction: "",
+    couponMinimumSpend: "",
+    couponEligibility: "not_stated",
+    couponRestriction: "",
+    couponStackable: "not_stated",
+    couponTerms: "",
+    couponExpiresOn: "",
+    couponSource: "",
+    cashbackAmount: "",
+    cashbackEligibility: "",
+    cashbackRedemption: "",
+    cashbackExpiresOn: "",
+    cashbackSource: "",
+  };
+}
 
 export const offerFieldOrder = [
   "retailer",
@@ -485,6 +693,20 @@ export const offerFieldOrder = [
   "comparisonPrice",
   "comparisonPriceSource",
   "comparisonPriceObservedAt",
+  "couponCode",
+  "couponReduction",
+  "couponMinimumSpend",
+  "couponEligibility",
+  "couponRestriction",
+  "couponStackable",
+  "couponTerms",
+  "couponExpiresOn",
+  "couponSource",
+  "cashbackAmount",
+  "cashbackEligibility",
+  "cashbackRedemption",
+  "cashbackExpiresOn",
+  "cashbackSource",
 ] as const;
 
 type OfferValues = {
@@ -501,6 +723,8 @@ type OfferValues = {
   comparisonPriceMinor: number | null;
   comparisonPriceSource: string | null;
   comparisonPriceObservedAt: Date | null;
+  coupon: CouponTerms | null;
+  cashback: CashbackTerms | null;
 };
 
 function tooLong(value: string, max: number, label: string): string | undefined {
@@ -599,9 +823,14 @@ export async function validateOfferDraft(
     errors.comparisonPrice = "Enter the comparison price, or clear its source and observation time";
   }
 
+  const coupon = validateCoupon(draft, errors);
+  const cashback = validateCashback(draft, errors);
+
   if (Object.keys(errors).length) return { errors: ordered(errors, offerFieldOrder) };
   return {
     values: {
+      coupon,
+      cashback,
       retailerId: retailer!.id,
       retailerName: retailer!.name,
       priceMinor: priceMinor!,
@@ -616,6 +845,96 @@ export async function validateOfferDraft(
       comparisonPriceSource: comparisonPriceMinor === null ? null : comparisonPriceSource,
       comparisonPriceObservedAt,
     },
+  };
+}
+
+const AMOUNT_OR_PERCENT = "an amount like 5.00 or a whole percentage like 10%";
+
+/**
+ * A Coupon Code's terms as the Editor stated them: the code and where it was
+ * stated are required; anything else not stated stays unknown, so its saving
+ * won't count (see ./promotions.ts). An ended code is kept but not shown.
+ */
+function validateCoupon(draft: OfferDraft, errors: FieldErrors): CouponTerms | null {
+  const code = draft.couponCode.trim();
+  const reductionText = draft.couponReduction.trim();
+  const minimumSpendText = draft.couponMinimumSpend.trim();
+  const restriction = draft.couponRestriction.trim();
+  const terms = draft.couponTerms.trim();
+  const expiresOn = draft.couponExpiresOn.trim();
+  const source = draft.couponSource.trim();
+  const audience = draft.couponEligibility || "not_stated";
+  const stackable = stackabilities.find((value) => value === (draft.couponStackable || "not_stated"));
+  const entered =
+    [code, reductionText, minimumSpendText, restriction, terms, expiresOn, source].some(Boolean) ||
+    audience !== "not_stated" ||
+    stackable !== "not_stated";
+  if (!entered) return null;
+
+  if (!code) errors.couponCode = "Enter the coupon code, or clear the coupon details";
+  else if (!/^\S{1,50}$/.test(code)) errors.couponCode = "The coupon code must be 1 to 50 characters without spaces";
+  const reduction = reductionText ? parsePromotionValue(reductionText) : null;
+  if (reductionText && !reduction) errors.couponReduction = `Enter the reduction as ${AMOUNT_OR_PERCENT}`;
+  const minimumSpendMinor = minimumSpendText ? parsePounds(minimumSpendText) : null;
+  if (minimumSpendText && minimumSpendMinor === null) {
+    errors.couponMinimumSpend = "Enter the minimum spend in pounds and pence, like 50.00";
+  }
+  let eligibility: CouponEligibility | null = null;
+  if (audience === "everyone" || audience === "not_stated") {
+    eligibility = { audience };
+    if (restriction) errors.couponRestriction = "Choose “Only some shoppers”, or clear the restriction";
+  } else if (audience === "restricted") {
+    if (!restriction) errors.couponRestriction = "Describe which shoppers can use the code, like New customers only";
+    else if (restriction.length > 200) errors.couponRestriction = "Restriction must be 200 characters or fewer";
+    else eligibility = { audience, restriction };
+  } else errors.couponEligibility = "Select who can use the code";
+  if (!stackable) errors.couponStackable = "Select whether the code can be combined";
+  const termsTooLong = tooLong(terms, 2000, "Coupon terms");
+  if (termsTooLong) errors.couponTerms = termsTooLong;
+  if (expiresOn && !isCalendarDate(expiresOn)) errors.couponExpiresOn = "Enter the date the code ends as a real date";
+  if (!source) errors.couponSource = "Enter where the coupon code was stated, like the retailer’s offers page";
+  else if (source.length > 500) errors.couponSource = "Coupon source must be 500 characters or fewer";
+
+  if (!code || !eligibility || !stackable) return null;
+  return {
+    code,
+    reduction,
+    minimumSpendMinor,
+    eligibility,
+    stackable,
+    terms: terms || null,
+    expiresOn: expiresOn || null,
+    source,
+  };
+}
+
+/** Retailer Cashback as the Editor stated it: the amount and where it was stated are required. */
+function validateCashback(draft: OfferDraft, errors: FieldErrors): CashbackTerms | null {
+  const amountText = draft.cashbackAmount.trim();
+  const eligibility = draft.cashbackEligibility.trim();
+  const redemption = draft.cashbackRedemption.trim();
+  const expiresOn = draft.cashbackExpiresOn.trim();
+  const source = draft.cashbackSource.trim();
+  if (![amountText, eligibility, redemption, expiresOn, source].some(Boolean)) return null;
+
+  const amount: PromotionValue | null = amountText ? parsePromotionValue(amountText) : null;
+  if (!amountText) errors.cashbackAmount = "Enter the cashback amount, or clear the cashback details";
+  else if (!amount) errors.cashbackAmount = `Enter the cashback as ${AMOUNT_OR_PERCENT}`;
+  const eligibilityTooLong = tooLong(eligibility, 1000, "Who can claim");
+  if (eligibilityTooLong) errors.cashbackEligibility = eligibilityTooLong;
+  const redemptionTooLong = tooLong(redemption, 1000, "How to claim");
+  if (redemptionTooLong) errors.cashbackRedemption = redemptionTooLong;
+  if (expiresOn && !isCalendarDate(expiresOn)) errors.cashbackExpiresOn = "Enter the date the cashback ends as a real date";
+  if (!source) errors.cashbackSource = "Enter where the cashback was stated, like the retailer’s cashback page";
+  else if (source.length > 500) errors.cashbackSource = "Cashback source must be 500 characters or fewer";
+
+  if (!amount) return null;
+  return {
+    amount,
+    eligibility: eligibility || null,
+    redemption: redemption || null,
+    expiresOn: expiresOn || null,
+    source,
   };
 }
 
@@ -638,6 +957,8 @@ type AuditedOfferFields = Pick<
   | "comparisonPriceMinor"
   | "comparisonPriceSource"
   | "comparisonPriceObservedAt"
+  | "coupon"
+  | "cashback"
 > & { retailerName: string };
 
 /** The offer fields recorded in the audit trail, as JSON-friendly values. */
@@ -655,6 +976,8 @@ function offerAuditValues(values: AuditedOfferFields) {
     comparisonPriceMinor: values.comparisonPriceMinor,
     comparisonPriceSource: values.comparisonPriceSource,
     comparisonPriceObservedAt: values.comparisonPriceObservedAt?.toISOString() ?? null,
+    coupon: values.coupon,
+    cashback: values.cashback,
   };
 }
 
@@ -747,6 +1070,37 @@ export function storedOfferDraft(offer: StoredOffer): OfferDraft {
     comparisonPrice: offer.comparisonPriceMinor === null ? "" : penceToPounds(offer.comparisonPriceMinor),
     comparisonPriceSource: offer.comparisonPriceSource ?? "",
     comparisonPriceObservedAt: toLondonLocalInput(offer.comparisonPriceObservedAt),
+    ...couponDraft(offer.coupon),
+    ...cashbackDraft(offer.cashback),
+  };
+}
+
+function promotionValueInput(value: PromotionValue | null): string {
+  if (!value) return "";
+  return value.kind === "percent" ? `${value.percent}%` : penceToPounds(value.amountMinor);
+}
+
+function couponDraft(coupon: CouponTerms | null): Pick<OfferDraft, `coupon${string}` & keyof OfferDraft> {
+  return {
+    couponCode: coupon?.code ?? "",
+    couponReduction: promotionValueInput(coupon?.reduction ?? null),
+    couponMinimumSpend: coupon?.minimumSpendMinor == null ? "" : penceToPounds(coupon.minimumSpendMinor),
+    couponEligibility: coupon?.eligibility.audience ?? "not_stated",
+    couponRestriction: coupon?.eligibility.audience === "restricted" ? coupon.eligibility.restriction : "",
+    couponStackable: coupon?.stackable ?? "not_stated",
+    couponTerms: coupon?.terms ?? "",
+    couponExpiresOn: coupon?.expiresOn ?? "",
+    couponSource: coupon?.source ?? "",
+  };
+}
+
+function cashbackDraft(cashback: CashbackTerms | null): Pick<OfferDraft, `cashback${string}` & keyof OfferDraft> {
+  return {
+    cashbackAmount: promotionValueInput(cashback?.amount ?? null),
+    cashbackEligibility: cashback?.eligibility ?? "",
+    cashbackRedemption: cashback?.redemption ?? "",
+    cashbackExpiresOn: cashback?.expiresOn ?? "",
+    cashbackSource: cashback?.source ?? "",
   };
 }
 

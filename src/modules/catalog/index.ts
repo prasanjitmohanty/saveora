@@ -22,7 +22,9 @@ export {
   type RetailerOfferView,
   type StockStatus,
 } from "./catalog";
+export type { BundleItemView, BundleProduct, BundleSummary } from "./bundles";
 export {
+  blankOfferDraft,
   confirmOfferMatch,
   createManualOffer,
   createProduct,
@@ -61,6 +63,7 @@ export {
   markMissingImportedOffers,
   summariseImportedOffers,
   type HeldImportedOffer,
+  type ImportedBundleItem,
   type ImportedOffer,
   type ImportedOfferSummary,
   type ImportOutcome,
@@ -73,6 +76,19 @@ export {
   type PriceFreshness,
   type VerifiedSaving,
 } from "./deals";
+export {
+  parsePromotionValue,
+  stackabilities,
+  type CashbackTerms,
+  type CashbackView,
+  type CouponAssessment,
+  type CouponEligibility,
+  type CouponNotCountedReason,
+  type CouponTerms,
+  type OfferPromotions,
+  type PromotionValue,
+  type Stackability,
+} from "./promotions";
 export { listOfferDealStatuses, type OfferDealStatus } from "./pricing";
 export {
   availabilityFilters,
@@ -100,11 +116,16 @@ export {
 export {
   auditActionLabels,
   auditFieldLabels,
+  couponNotCountedLabels,
   deliveryRegionLabels,
   describeComparisonEvidence,
+  describeCouponEligibility,
   describeDeliveryRegions,
+  describePromotionValue,
   formatAuditValue,
+  formatLondonDate,
   publicationStateLabels,
+  stackabilityLabels,
   stockStatusLabels,
 } from "./presentation";
 export { checkRetailerUrl, normaliseGtin, type ProductIdentity } from "./rules";

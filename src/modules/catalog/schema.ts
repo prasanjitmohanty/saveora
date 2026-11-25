@@ -9,12 +9,14 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
+import type { CashbackTerms, CouponTerms } from "./promotions";
 
 export const stockStatuses = ["in_stock", "low_stock", "out_of_stock", "preorder", "unknown"] as const;
 export type StockStatus = (typeof stockStatuses)[number];
@@ -124,6 +126,34 @@ export const products = pgTable(
 );
 
 /**
+ * The contents of a Bundle. A Bundle's purchasable unit is recorded as a
+ * Product (with its own identifiers, e.g. a multipack GTIN) whose rows here
+ * list the Products and quantities it includes; its Retailer Offers are the
+ * Bundle. A Bundle's price is compared only with offers for the same Bundle
+ * Product and their own Price Observations, never with its items' prices.
+ * Bundles don't nest. See ADR 0004.
+ */
+export const bundleItems = pgTable(
+  "bundle_items",
+  {
+    bundleProductId: uuid("bundle_product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    itemProductId: uuid("item_product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "restrict" }),
+    quantity: integer("quantity").notNull(),
+    position: integer("position").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.bundleProductId, table.itemProductId] }),
+    index("bundle_items_item_product_idx").on(table.itemProductId),
+    check("bundle_items_quantity", sql`${table.quantity} between 1 and 99`),
+    check("bundle_items_not_itself", sql`${table.bundleProductId} <> ${table.itemProductId}`),
+  ],
+);
+
+/**
  * A Retailer Offer is one retailer's purchasable offer for a Product.
  * `source` + `externalId` identify the offer in the system that supplied it
  * (a Feed Source key and its source record id, or "manual") so repeated
@@ -170,6 +200,10 @@ export const retailerOffers = pgTable(
     /** Network tracking link for an imported offer (the Affiliate Link target). */
     affiliateUrl: text("affiliate_url"),
     deliveryCostMinor: integer("delivery_cost_minor"),
+    /** A Coupon Code shoppers can apply, with its terms as its source stated them (see ./promotions.ts). */
+    coupon: jsonb("coupon").$type<CouponTerms>(),
+    /** Retailer Cashback with its terms as its source stated them; never taken off the price. */
+    cashback: jsonb("cashback").$type<CashbackTerms>(),
     /** The normalized source record an imported offer was last built from, with its provenance. */
     sourceRecord: jsonb("source_record").$type<Record<string, unknown>>(),
     sourceContentHash: text("source_content_hash"),
@@ -196,6 +230,14 @@ export const retailerOffers = pgTable(
     check(
       "retailer_offers_comparison_price_evidenced",
       sql`${table.comparisonPriceMinor} is null or (${table.comparisonPriceMinor} >= 0 and ${table.comparisonPriceSource} is not null and ${table.comparisonPriceObservedAt} is not null and ${table.comparisonPriceOrigin} is not null)`,
+    ),
+    check(
+      "retailer_offers_coupon_has_code",
+      sql`${table.coupon} is null or (jsonb_typeof(${table.coupon}) = 'object' and length(${table.coupon}->>'code') > 0)`,
+    ),
+    check(
+      "retailer_offers_cashback_has_amount",
+      sql`${table.cashback} is null or (jsonb_typeof(${table.cashback}) = 'object' and jsonb_typeof(${table.cashback}->'amount') = 'object')`,
     ),
     check(
       "retailer_offers_published_not_under_review",

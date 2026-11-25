@@ -2,15 +2,17 @@ import Link from "next/link";
 import { formatMoney } from "@/lib/money";
 import {
   describeDeliveryRegions,
+  describePromotionValue,
   productDisplayName,
   stockStatusLabels,
   variantSummary,
   type DealListing,
   type DiscoveryProduct,
 } from "@/modules/catalog";
-import { dateTimeFormat, linkClass } from "./styles";
+import { dateTimeFormat, linkClass, typeLabelClass } from "./styles";
 
-function listedName(product: DiscoveryProduct): string {
+/** A Product's name with its variant, as listed, e.g. "Lumio Aero Wireless Headphones – Midnight Black". */
+export function listedName(product: Pick<DiscoveryProduct, "brand" | "name" | "variantAttributes">): string {
   const variant = variantSummary(product);
   return variant ? `${productDisplayName(product)} – ${variant}` : productDisplayName(product);
 }
@@ -32,6 +34,7 @@ function DealCard({ deal, headingLevel }: { deal: DealListing; headingLevel: 2 |
   const Heading = headingLevel === 2 ? "h2" : "h3";
   const headingId = `deal-${deal.offerId}`;
   const saving = deal.verifiedSaving;
+  const { coupon, cashback } = deal.promotions;
   return (
     <article aria-labelledby={headingId} className="flex w-full flex-col rounded-lg border border-slate-300 p-4">
       <Heading id={headingId} className="text-lg font-semibold leading-snug">
@@ -46,12 +49,37 @@ function DealCard({ deal, headingLevel }: { deal: DealListing; headingLevel: 2 |
         <span className="inline-block rounded border border-emerald-800 bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-900">
           Deal
         </span>
+        {deal.bundleContents && <span className={typeLabelClass}>Bundle</span>}
         <span className="text-2xl font-bold tabular-nums">{formatMoney(deal.price)}</span>
       </p>
       <p className="mt-1 font-semibold text-emerald-900">
         Save {formatMoney(saving.amount)} ({saving.percent}%)
       </p>
       <p className="text-sm text-slate-700">Comparison price {formatMoney(saving.comparisonPrice)}</p>
+      {deal.bundleContents && (
+        <p className="mt-2 text-sm">
+          Includes{" "}
+          {deal.bundleContents.map((item) => `${item.quantity} × ${listedName(item.product)}`).join(", ")}
+        </p>
+      )}
+      {(coupon || cashback) && (
+        <ul className="mt-2 space-y-1 text-sm">
+          {coupon && (
+            <li>
+              <span className="font-semibold">Coupon Code</span> <code className="font-mono font-semibold">{coupon.terms.code}</code>
+              {coupon.saving
+                ? `: ${formatMoney(coupon.saving.priceWithCode)} with the code`
+                : ": terms apply; not counted as a saving"}
+            </li>
+          )}
+          {cashback && (
+            <li>
+              <span className="font-semibold">Retailer Cashback</span>:{" "}
+              {describePromotionValue(cashback.terms.amount, "back")}, paid after you buy
+            </li>
+          )}
+        </ul>
+      )}
       <dl className="mt-3 space-y-1 text-sm">
         <div>
           <dt className="sr-only">Retailer</dt>

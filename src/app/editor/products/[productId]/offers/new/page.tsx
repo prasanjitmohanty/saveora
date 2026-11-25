@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getProductForEditing, productDisplayName } from "@/modules/catalog";
+import { blankOfferDraft, getProductForEditing, productDisplayName } from "@/modules/catalog";
 import { ConsoleHeader } from "../../../../_components/console-header";
 import { linkClass } from "../../../../_components/fields";
 import { OfferForm } from "../../../../_components/offer-form";
@@ -33,20 +33,7 @@ export default async function NewOfferPage({ params }: Props) {
       <OfferForm
         action={createOfferAction.bind(null, product.id)}
         options={options}
-        defaults={{
-          retailerSlug: "",
-          price: "",
-          stockStatus: "",
-          retailerUrl: "",
-          deliveryRegions: [],
-          purchaseConditions: "",
-          sourceDetails: "",
-          expiresOn: "",
-          recheckOn: "",
-          comparisonPrice: "",
-          comparisonPriceSource: "",
-          comparisonPriceObservedAt: "",
-        }}
+        defaults={blankOfferDraft()}
         submitLabel="Save Retailer Offer"
       />
     </>

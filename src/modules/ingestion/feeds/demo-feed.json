@@ -33,7 +33,12 @@
       ],
       "promotion": null,
       "expires_at": null,
-      "last_updated": "2026-11-24T08:00:00Z"
+      "last_updated": "2026-11-24T08:00:00Z",
+      "voucher_code": "NEWNIMBUS",
+      "voucher_discount": "20.00",
+      "voucher_minimum_spend": "300.00",
+      "voucher_eligibility": "new customers",
+      "voucher_stackable": "no"
     },
     {
       "id": "DM-NIMBUS-HH",
@@ -180,7 +185,11 @@
       "delivery_regions": "GB",
       "promotion": null,
       "expires_at": null,
-      "last_updated": "2026-11-24T08:00:00Z"
+      "last_updated": "2026-11-24T08:00:00Z",
+      "cashback": "10.00",
+      "cashback_eligibility": "UK residents aged 18 or over",
+      "cashback_redemption": "Claim online within 28 days of delivery; paid by bank transfer within 60 days",
+      "cashback_expires_at": "2027-12-31T23:59:59Z"
     },
     {
       "id": "DM-MIXER-HH",
@@ -305,7 +314,13 @@
       ],
       "promotion": null,
       "expires_at": null,
-      "last_updated": "2026-11-24T08:00:00Z"
+      "last_updated": "2026-11-24T08:00:00Z",
+      "voucher_code": "RIDGE10",
+      "voucher_discount": "10%",
+      "voucher_eligibility": "all customers",
+      "voucher_stackable": "yes",
+      "voucher_terms": "One use per order",
+      "voucher_expires_at": "2027-12-31T23:59:59Z"
     },
     {
       "id": "DM-JUMPER-CN",
@@ -401,6 +416,44 @@
       "promotion": null,
       "expires_at": null,
       "last_updated": "2026-11-24T08:00:00Z"
+    },
+    {
+      "id": "DM-GRINDER-TWIN-NG",
+      "advertiser_id": "1001",
+      "item_group_id": null,
+      "gtin": "5012345697116",
+      "mpn": "BC-BCG-TWIN",
+      "brand": "Brewcraft",
+      "title": "Brewcraft Burr Coffee Grinder Twin Pack",
+      "description": "Conical burr grinder with 30 grind settings.",
+      "image_url": null,
+      "link": "https://www.northgate-electricals.example/p/dm-grinder-ng-twin-pack",
+      "tracking_link": "https://track.fixture-network.example/c?a=1001&p=DM-GRINDER-TWIN-NG",
+      "size": null,
+      "colour": "Matte black",
+      "condition": "new",
+      "category": "Kitchen",
+      "price": "99.00",
+      "was_price": null,
+      "currency": "GBP",
+      "availability": "in stock",
+      "stock_quantity": null,
+      "delivery_cost": "0.00",
+      "delivery_regions": [
+        "england",
+        "scotland",
+        "wales",
+        "northern_ireland"
+      ],
+      "promotion": null,
+      "expires_at": null,
+      "last_updated": "2026-11-24T08:00:00Z",
+      "bundle_items": [
+        {
+          "gtin": "5012345679488",
+          "quantity": 2
+        }
+      ]
     }
   ]
 }

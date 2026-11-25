@@ -6,6 +6,8 @@ import { getDb } from "@/db/client";
 import { londonDate } from "@/lib/london-time";
 import { assertValidMoney, type Money } from "@/lib/money";
 import {
+  blankOfferDraft,
+  canonical,
   uniqueProductSlug,
   validateOfferDraft,
   type FieldErrors,
@@ -13,9 +15,11 @@ import {
   type Transaction,
 } from "./editorial";
 import { recordPriceObservation } from "./observations";
+import type { CashbackTerms, CouponTerms } from "./promotions";
 import { penceToPounds, toLondonLocalInput } from "./presentation";
 import { assessProductMatch, type MatchAssessment, type MatchCandidate, type ProductIdentity } from "./rules";
 import {
+  bundleItems,
   categories,
   products,
   retailerOffers,
@@ -54,7 +58,14 @@ export type ImportedOffer = {
   deliveryCost: Money | null;
   retailerUrl: string | null;
   affiliateUrl: string | null;
+  /** Free-text promotion terms, shown as the retailer stated them. */
   promotionText: string | null;
+  /** A voucher with structured terms; its saving counts only under the coupon rules (./promotions.ts). */
+  coupon: CouponTerms | null;
+  /** Retailer Cashback, shown apart from the price. */
+  cashback: CashbackTerms | null;
+  /** What a Bundle includes; null unless the source record is a Bundle. */
+  bundleItems: ImportedBundleItem[] | null;
   expiresAt: Date | null;
   /** Who or where the offer came from, shown to editors like a Manual Offer's source. */
   sourceDetails: string;
@@ -63,6 +74,15 @@ export type ImportedOffer = {
   contentHash: string;
   /** The normalized source record and its provenance, retained as supplied. */
   sourceRecord: Record<string, unknown>;
+};
+
+/** One Product a Bundle includes, identified by GTIN, or by brand and MPN. */
+export type ImportedBundleItem = {
+  gtin: string | null;
+  mpn: string | null;
+  brand: string | null;
+  title: string | null;
+  quantity: number;
 };
 
 export type ImportOutcome =
@@ -82,15 +102,6 @@ type SourceRecordEnvelope = {
   partnerCategory: string | null;
   supplied: Record<string, unknown>;
 };
-
-/** JSON with object keys sorted, so values read back from jsonb compare equal. */
-function canonical(value: unknown): string {
-  return JSON.stringify(value, (_key, entry: unknown) =>
-    entry && typeof entry === "object" && !Array.isArray(entry)
-      ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : entry,
-  );
-}
 
 function isUniqueViolation(error: unknown): boolean {
   for (let cause = error; cause && typeof cause === "object"; cause = (cause as { cause?: unknown }).cause) {
@@ -159,6 +170,99 @@ function holdReasonsFor(errors: FieldErrors, input: ImportedOffer, expiresOn: st
     if (field === "expiresOn" && expiresOn) return `The source says this offer expired on ${expiresOn}`;
     return message;
   });
+}
+
+/**
+ * Records a Bundle's contents on its Product the first time they can all be
+ * resolved to Products in the catalog (by GTIN, or brand and MPN). Until then
+ * the offer is held. Contents the source states differently from the
+ * Product's, or for a Product already sold as a single item or included in a
+ * Bundle (Bundles don't nest), need review.
+ */
+async function applyBundleContents(
+  tx: Transaction,
+  productId: string,
+  offerId: string | null,
+  items: ImportedBundleItem[] | null,
+  matchUncertain: boolean,
+): Promise<{ holdReasons: string[]; mismatch: string | null }> {
+  if (!items) return { holdReasons: [], mismatch: null };
+  const holdReasons: string[] = [];
+  const resolved: { itemProductId: string; quantity: number }[] = [];
+  for (const item of items) {
+    const label = item.title ?? item.gtin ?? `${item.brand} ${item.mpn}`;
+    const [byGtin, byMpn] = await findCandidates(tx, {
+      brand: item.brand ?? "",
+      gtin: item.gtin,
+      mpn: item.brand ? item.mpn : null,
+      variantAttributes: {},
+    });
+    const match = byGtin ?? byMpn;
+    if (!match) {
+      holdReasons.push(`Bundle item “${label}” isn’t a Product in the catalog yet`);
+      continue;
+    }
+    if (match.id === productId) {
+      holdReasons.push(`Bundle item “${label}” is the Bundle itself`);
+      continue;
+    }
+    const [nested] = await tx
+      .select({ id: bundleItems.itemProductId })
+      .from(bundleItems)
+      .where(eq(bundleItems.bundleProductId, match.id))
+      .limit(1);
+    if (nested) {
+      holdReasons.push(`Bundle item “${label}” is itself a Bundle`);
+      continue;
+    }
+    const listed = resolved.find((entry) => entry.itemProductId === match.id);
+    if (listed) listed.quantity += item.quantity;
+    else resolved.push({ itemProductId: match.id, quantity: item.quantity });
+  }
+  if (resolved.some((entry) => entry.quantity > 99)) holdReasons.push("A Bundle item’s quantity is more than 99");
+  if (holdReasons.length) return { holdReasons, mismatch: null };
+
+  const [includedIn] = await tx
+    .select({ id: bundleItems.bundleProductId })
+    .from(bundleItems)
+    .where(eq(bundleItems.itemProductId, productId))
+    .limit(1);
+  if (includedIn) return { holdReasons: [], mismatch: "This Product is included in a Bundle, so it can’t be one" };
+
+  const current = await tx
+    .select({ itemProductId: bundleItems.itemProductId, quantity: bundleItems.quantity })
+    .from(bundleItems)
+    .where(eq(bundleItems.bundleProductId, productId))
+    .orderBy(asc(bundleItems.position));
+  if (current.length) {
+    const sameContents = canonical(sortedContents(current)) === canonical(sortedContents(resolved));
+    return { holdReasons: [], mismatch: sameContents ? null : "The source’s Bundle contents differ from this Product’s" };
+  }
+  // Other offers imported as this Bundle (held until its items resolved) are consistent with it; any other offer sells a single item.
+  const [singleItemOffer] = await tx
+    .select({ id: retailerOffers.id })
+    .from(retailerOffers)
+    .where(
+      and(
+        eq(retailerOffers.productId, productId),
+        offerId ? ne(retailerOffers.id, offerId) : undefined,
+        sql`coalesce(jsonb_typeof(${retailerOffers.sourceRecord} #> '{supplied,record,bundleItems}'), '') <> 'array'`,
+      ),
+    )
+    .limit(1);
+  if (singleItemOffer) {
+    return { holdReasons: [], mismatch: "The source lists this offer as a Bundle, but it matches a Product that isn’t one" };
+  }
+  // Contents are only recorded on a Product the offer certainly belongs to.
+  if (matchUncertain) return { holdReasons: [], mismatch: null };
+  await tx
+    .insert(bundleItems)
+    .values(resolved.map((entry, position) => ({ bundleProductId: productId, ...entry, position })));
+  return { holdReasons: [], mismatch: null };
+}
+
+function sortedContents(contents: { itemProductId: string; quantity: number }[]) {
+  return [...contents].sort((a, b) => (a.itemProductId < b.itemProductId ? -1 : 1));
 }
 
 async function applyInTransaction(tx: Transaction, input: ImportedOffer, now: Date): Promise<ImportOutcome> {
@@ -231,6 +335,12 @@ async function applyInTransaction(tx: Transaction, input: ImportedOffer, now: Da
     }
   }
 
+  const bundle = await applyBundleContents(tx, productId, existing?.id ?? null, input.bundleItems, needsMatchReview);
+  if (bundle.mismatch && !needsMatchReview) {
+    needsMatchReview = true;
+    matchReviewNote = bundle.mismatch;
+  }
+
   const fetchedAt = input.fetchedAt;
   const expiresOn = input.expiresAt ? londonDate(input.expiresAt) : null;
   const recheckOn = londonDate(new Date(fetchedAt.getTime() + RECHECK_AFTER_MS));
@@ -249,6 +359,8 @@ async function applyInTransaction(tx: Transaction, input: ImportedOffer, now: Da
     deliveryRegions: input.deliveryRegions,
     deliveryCostMinor: input.deliveryCost?.amountMinor ?? null,
     purchaseConditions: input.promotionText,
+    coupon: input.coupon,
+    cashback: input.cashback,
     sourceDetails: input.sourceDetails,
     expiresOn,
     recheckOn,
@@ -260,7 +372,9 @@ async function applyInTransaction(tx: Transaction, input: ImportedOffer, now: Da
     matchReviewNote,
   };
 
+  // Promotions are validated with the source record (ingestion), so the publication rules check the offer itself.
   const draft: OfferDraft = {
+    ...blankOfferDraft(),
     retailerSlug: input.retailerSlug,
     price: penceToPounds(values.priceMinor),
     stockStatus: values.stockStatus,
@@ -286,6 +400,7 @@ async function applyInTransaction(tx: Transaction, input: ImportedOffer, now: Da
         : "The source supplied no category",
     );
   }
+  holdReasons.push(...bundle.holdReasons);
   if (needsMatchReview) holdReasons.push("The Product match needs editorial review");
 
   const currentState: PublicationState = existing?.publicationState ?? "draft";
@@ -337,6 +452,8 @@ async function applyInTransaction(tx: Transaction, input: ImportedOffer, now: Da
     "deliveryRegions",
     "deliveryCostMinor",
     "purchaseConditions",
+    "coupon",
+    "cashback",
     "sourceDetails",
     "expiresOn",
     "comparisonPriceMinor",

@@ -29,6 +29,7 @@ function productDraft(formData: FormData): ProductDraft {
     gtin: stringValue(formData, "gtin"),
     mpn: stringValue(formData, "mpn"),
     categorySlug: stringValue(formData, "category"),
+    bundleItems: stringValue(formData, "bundleItems"),
   };
 }
 
@@ -46,6 +47,20 @@ function offerDraft(formData: FormData): OfferDraft {
     comparisonPrice: stringValue(formData, "comparisonPrice"),
     comparisonPriceSource: stringValue(formData, "comparisonPriceSource"),
     comparisonPriceObservedAt: stringValue(formData, "comparisonPriceObservedAt"),
+    couponCode: stringValue(formData, "couponCode"),
+    couponReduction: stringValue(formData, "couponReduction"),
+    couponMinimumSpend: stringValue(formData, "couponMinimumSpend"),
+    couponEligibility: stringValue(formData, "couponEligibility"),
+    couponRestriction: stringValue(formData, "couponRestriction"),
+    couponStackable: stringValue(formData, "couponStackable"),
+    couponTerms: stringValue(formData, "couponTerms"),
+    couponExpiresOn: stringValue(formData, "couponExpiresOn"),
+    couponSource: stringValue(formData, "couponSource"),
+    cashbackAmount: stringValue(formData, "cashbackAmount"),
+    cashbackEligibility: stringValue(formData, "cashbackEligibility"),
+    cashbackRedemption: stringValue(formData, "cashbackRedemption"),
+    cashbackExpiresOn: stringValue(formData, "cashbackExpiresOn"),
+    cashbackSource: stringValue(formData, "cashbackSource"),
   };
 }
 

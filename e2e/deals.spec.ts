@@ -44,10 +44,12 @@ function offerRow(page: Page, retailer: string) {
   return page.getByRole("table", { name: "Retailer offers" }).getByRole("row").filter({ hasText: retailer });
 }
 
+/** No Deal or saving is claimed; the source's own promotion text, shown in its labelled group, isn't a claim. */
 async function expectNoSavingsClaim(page: Page, retailer: string, comparisonPrice: string) {
   const row = offerRow(page, retailer);
+  const claims = row.getByRole("cell").filter({ hasNot: page.getByRole("group") });
   await expect(row.getByText("Deal", { exact: true })).toHaveCount(0);
-  await expect(row).not.toContainText("Save £");
+  await expect(claims.filter({ hasText: "Save £" })).toHaveCount(0);
   await expect(row).not.toContainText(comparisonPrice);
   await expect(row.locator("del, s")).toHaveCount(0);
 }

@@ -1,0 +1,2 @@
+ALTER TABLE "retailer_offers" ADD COLUMN "coupon" jsonb;--> statement-breakpoint
+ALTER TABLE "retailer_offers" ADD CONSTRAINT "retailer_offers_coupon_has_code" CHECK ("retailer_offers"."coupon" is null or (jsonb_typeof("retailer_offers"."coupon") = 'object' and length("retailer_offers"."coupon"->>'code') > 0));

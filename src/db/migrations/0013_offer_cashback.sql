@@ -1,0 +1,2 @@
+ALTER TABLE "retailer_offers" ADD COLUMN "cashback" jsonb;--> statement-breakpoint
+ALTER TABLE "retailer_offers" ADD CONSTRAINT "retailer_offers_cashback_has_amount" CHECK ("retailer_offers"."cashback" is null or (jsonb_typeof("retailer_offers"."cashback") = 'object' and jsonb_typeof("retailer_offers"."cashback"->'amount') = 'object'));

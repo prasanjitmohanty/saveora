@@ -119,6 +119,7 @@ export default async function EditProductPage({ params }: Props) {
             gtin: product.gtin ?? "",
             mpn: product.mpn ?? "",
             categorySlug: product.categorySlug ?? "",
+            bundleItems: product.bundleItems.map((item) => `${item.quantity} × ${item.reference}`).join("\n"),
           }}
           submitLabel="Save Product"
         />

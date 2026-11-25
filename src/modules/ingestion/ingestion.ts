@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
+import { londonDate } from "@/lib/london-time";
 import {
   applyImportedOffer,
   listHeldImportedOffers,
@@ -144,6 +145,28 @@ function toImportedOffer(
     retailerUrl: record.landingUrl,
     affiliateUrl: record.trackingUrl,
     promotionText: record.promotionText,
+    coupon: record.voucher
+      ? {
+          code: record.voucher.code,
+          reduction: record.voucher.discount,
+          minimumSpendMinor: record.voucher.minimumSpend?.amountMinor ?? null,
+          eligibility: record.voucher.eligibility,
+          stackable: record.voucher.stackable,
+          terms: record.voucher.terms,
+          expiresOn: record.voucher.expiresAt ? londonDate(record.voucher.expiresAt) : null,
+          source: `${source.name} (${origin})`,
+        }
+      : null,
+    cashback: record.cashback
+      ? {
+          amount: record.cashback.amount,
+          eligibility: record.cashback.eligibility,
+          redemption: record.cashback.redemption,
+          expiresOn: record.cashback.expiresAt ? londonDate(record.cashback.expiresAt) : null,
+          source: `${source.name} (${origin})`,
+        }
+      : null,
+    bundleItems: record.bundleItems,
     expiresAt: record.offerExpiresAt,
     sourceDetails: `Imported from ${source.name} (${origin}, product ${record.merchantProductId})`,
     fetchedAt: feed.fetchedAt,

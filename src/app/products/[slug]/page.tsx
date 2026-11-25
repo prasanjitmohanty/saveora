@@ -12,10 +12,15 @@ import {
   stockStatusLabels,
   variantAttributeEntries,
   variantSummary,
+  type BundleItemView,
+  type BundleSummary,
+  type OfferPromotions,
   type RetailerOfferView,
   type VerifiedSaving,
 } from "@/modules/catalog";
-import { dateTimeFormat, linkClass } from "../../_components/styles";
+import { listedName } from "../../_components/deal-list";
+import { CashbackDetails, CouponDetails, StatedTerms } from "../../_components/promotions";
+import { dateTimeFormat, linkClass, typeLabelClass } from "../../_components/styles";
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -41,7 +46,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function ProductPage({ params }: Props) {
-  const { product, category, offers } = await loadProductPage((await params).slug);
+  const { product, category, offers, bundleContents, includedInBundles } = await loadProductPage(
+    (await params).slug,
+  );
   const details: [term: string, value: string][] = [["Brand", product.brand], ...variantAttributeEntries(product)];
   if (product.gtin) details.push(["GTIN", product.gtin]);
   if (product.mpn) details.push(["Manufacturer part number", product.mpn]);
@@ -68,6 +75,12 @@ export default async function ProductPage({ params }: Props) {
         </nav>
       )}
       <h1 className="text-3xl font-bold tracking-tight">{productDisplayName(product)}</h1>
+      {bundleContents && (
+        <p className="mt-2">
+          <span className={typeLabelClass}>Bundle</span>{" "}
+          <span className="text-slate-700">Several items, or more than one of an item, bought together as one unit.</span>
+        </p>
+      )}
 
       <section aria-labelledby="product-details-heading" className="mt-6">
         <h2 id="product-details-heading" className="text-xl font-semibold">
@@ -82,6 +95,8 @@ export default async function ProductPage({ params }: Props) {
           ))}
         </dl>
       </section>
+
+      {bundleContents && <BundleContents contents={bundleContents} />}
 
       <section aria-labelledby="offers-heading" className="mt-10">
         <h2 id="offers-heading" className="text-xl font-semibold">
@@ -99,13 +114,86 @@ export default async function ProductPage({ params }: Props) {
           </>
         )}
       </section>
+
+      {includedInBundles.length > 0 && <IncludedInBundles bundles={includedInBundles} />}
     </article>
+  );
+}
+
+function contentsLine(item: BundleItemView): string {
+  return `${item.quantity} × ${listedName(item.product)}`;
+}
+
+function BundleContents({ contents }: { contents: BundleItemView[] }) {
+  return (
+    <section aria-labelledby="bundle-contents-heading" className="mt-6">
+      <h2 id="bundle-contents-heading" className="text-xl font-semibold">
+        Bundle contents
+      </h2>
+      <ul className="mt-3 list-disc space-y-1 pl-5">
+        {contents.map((item) => (
+          <li key={item.product.slug}>
+            {item.quantity} ×{" "}
+            <Link href={`/products/${item.product.slug}`} className={linkClass}>
+              {listedName(item.product)}
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-slate-700">
+        This Bundle’s offers are compared only with this Bundle’s own prices, never with the prices of its items bought
+        separately.
+      </p>
+    </section>
+  );
+}
+
+/** Bundles are separate offers: listed apart from this Product's own comparison, never merged into it. */
+function IncludedInBundles({ bundles }: { bundles: BundleSummary[] }) {
+  return (
+    <section aria-labelledby="bundles-heading" className="mt-10">
+      <h2 id="bundles-heading" className="text-xl font-semibold">
+        Bundles that include this product
+      </h2>
+      <p className="mt-2 text-slate-700">
+        Each Bundle is a separate offer. Its price isn’t compared with this product’s price.
+      </p>
+      <ul className="mt-3 grid gap-4 sm:grid-cols-2">
+        {bundles.map((bundle) => {
+          const headingId = `bundle-${bundle.product.slug}`;
+          return (
+            <li key={bundle.product.slug} className="flex">
+              <article aria-labelledby={headingId} className="w-full rounded-lg border border-slate-300 p-4">
+                <p>
+                  <span className={typeLabelClass}>Bundle</span>
+                </p>
+                <h3 id={headingId} className="mt-2 text-lg font-semibold">
+                  <Link href={`/products/${bundle.product.slug}`} className={linkClass}>
+                    {listedName(bundle.product)}
+                  </Link>
+                </h3>
+                <p className="mt-1 text-sm">Includes {bundle.contents.map(contentsLine).join(", ")}</p>
+                <p className="mt-2 font-semibold">
+                  From {formatMoney(bundle.lowestPrice)}{" "}
+                  <span className="font-normal text-slate-700">
+                    ({bundle.offerCount === 1 ? "1 retailer offer" : `${bundle.offerCount} retailer offers`})
+                  </span>
+                </p>
+              </article>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
 function OffersTable({ offers }: { offers: RetailerOfferView[] }) {
   // Savings are only ever shown for Deals: other offers show their current price alone.
   const showSavings = offers.some((offer) => offer.pricing.isDeal);
+  const showPromotions = offers.some(
+    ({ promotions }) => promotions.coupon || promotions.cashback || promotions.statedTerms,
+  );
   return (
     <div className="mt-3 overflow-x-auto">
       <table className="w-full border-collapse text-left">
@@ -121,6 +209,11 @@ function OffersTable({ offers }: { offers: RetailerOfferView[] }) {
             {showSavings && (
               <th scope="col" className="py-2 pr-4 font-semibold">
                 Verified saving
+              </th>
+            )}
+            {showPromotions && (
+              <th scope="col" className="py-2 pr-4 font-semibold">
+                Promotions and terms
               </th>
             )}
             <th scope="col" className="py-2 pr-4 font-semibold">
@@ -140,14 +233,31 @@ function OffersTable({ offers }: { offers: RetailerOfferView[] }) {
               <th scope="row" className="py-3 pr-4 font-medium">
                 {offer.retailer.name}
               </th>
-              <td className="py-3 pr-4 text-right text-lg font-semibold tabular-nums">{formatMoney(offer.price)}</td>
+              <td className="py-3 pr-4 text-right tabular-nums">
+                <span className="text-lg font-semibold">{formatMoney(offer.price)}</span>
+                {offer.promotions.coupon?.saving && (
+                  <span className="block text-sm font-semibold">
+                    {formatMoney(offer.promotions.coupon.saving.priceWithCode)} with code{" "}
+                    {offer.promotions.coupon.terms.code}
+                  </span>
+                )}
+              </td>
               {showSavings && (
                 <td className="py-3 pr-4">
                   {offer.pricing.isDeal && offer.pricing.verifiedSaving && offer.pricing.lastVerifiedAt ? (
-                    <DealDetails saving={offer.pricing.verifiedSaving} lastVerifiedAt={offer.pricing.lastVerifiedAt} />
+                    <DealDetails
+                      saving={offer.pricing.verifiedSaving}
+                      lastVerifiedAt={offer.pricing.lastVerifiedAt}
+                      combined={offer.promotions.combinedSaving}
+                    />
                   ) : (
                     <span className="text-sm text-slate-700">No verified saving – current price only</span>
                   )}
+                </td>
+              )}
+              {showPromotions && (
+                <td className="py-3 pr-4 align-top">
+                  <PromotionDetails offer={offer} />
                 </td>
               )}
               <td className="py-3 pr-4">
@@ -168,7 +278,29 @@ function OffersTable({ offers }: { offers: RetailerOfferView[] }) {
   );
 }
 
-function DealDetails({ saving, lastVerifiedAt }: { saving: VerifiedSaving; lastVerifiedAt: Date }) {
+/** Each promotion component separately, with a text label for its type. */
+function PromotionDetails({ offer }: { offer: RetailerOfferView }) {
+  const { coupon, cashback, statedTerms } = offer.promotions;
+  if (!coupon && !cashback && !statedTerms) return <span className="text-sm text-slate-700">None stated</span>;
+  const id = `offer-${offer.id}`;
+  return (
+    <div className="space-y-2">
+      {coupon && <CouponDetails coupon={coupon} id={id} />}
+      {cashback && <CashbackDetails cashback={cashback} retailerName={offer.retailer.name} id={id} />}
+      {statedTerms && <StatedTerms text={statedTerms} id={id} />}
+    </div>
+  );
+}
+
+function DealDetails({
+  saving,
+  lastVerifiedAt,
+  combined,
+}: {
+  saving: VerifiedSaving;
+  lastVerifiedAt: Date;
+  combined: OfferPromotions["combinedSaving"];
+}) {
   return (
     <div className="space-y-1 text-sm">
       <p>
@@ -180,6 +312,12 @@ function DealDetails({ saving, lastVerifiedAt }: { saving: VerifiedSaving; lastV
         Save {formatMoney(saving.amount)} ({saving.percent}%)
       </p>
       <p>Comparison price {formatMoney(saving.comparisonPrice)}</p>
+      {combined && (
+        <p className="font-semibold">
+          With code {combined.code}: save {formatMoney(combined.amount)} ({combined.percent}%) against the comparison
+          price
+        </p>
+      )}
       <p className="text-slate-700">{describeComparisonEvidence(saving.evidence)}</p>
       <p className="text-slate-700">
         Current price verified{" "}

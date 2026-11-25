@@ -27,6 +27,18 @@ export type FeedRecord = {
   promotion?: string | null;
   expires_at?: string | null;
   last_updated?: string | null;
+  voucher_code?: string | null;
+  voucher_discount?: string | null;
+  voucher_minimum_spend?: string | null;
+  voucher_eligibility?: string | null;
+  voucher_stackable?: string | null;
+  voucher_terms?: string | null;
+  voucher_expires_at?: string | null;
+  cashback?: string | null;
+  cashback_eligibility?: string | null;
+  cashback_redemption?: string | null;
+  cashback_expires_at?: string | null;
+  bundle_items?: { gtin?: string; mpn?: string; brand?: string; title?: string; quantity?: number }[] | null;
 };
 
 /**

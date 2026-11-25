@@ -80,6 +80,15 @@ export function ProductForm({ action, categories, defaults, submitLabel }: Props
         defaultValue={value("category", defaults.categorySlug)}
         error={errors.category}
       />
+      <TextAreaField
+        name="bundleItems"
+        label="Bundle contents (optional)"
+        hint="Only for a Bundle sold as one unit: one included Product per line, as a quantity and its GTIN, like 2 × 5012345678900. Its offers are compared only with this Bundle’s own prices."
+        rows={3}
+        spellCheck={false}
+        defaultValue={value("bundleItems", defaults.bundleItems)}
+        error={errors.bundleItems}
+      />
       <button type="submit" className={`${buttonClass} mt-8`} disabled={pending}>
         {submitLabel}
       </button>

@@ -2,7 +2,9 @@ import { asc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { assertValidMoney, type Money } from "@/lib/money";
 import type { OfferPricing } from "./deals";
+import { listBundleContents, listBundlesIncluding, type BundleItemView, type BundleSummary } from "./bundles";
 import { assessOffers, parentCategories, selectShopperVisibleOffers } from "./pricing";
+import { assessOfferPromotions, type OfferPromotions } from "./promotions";
 import { checkRetailerUrl } from "./rules";
 import {
   categories,
@@ -77,6 +79,8 @@ export type RetailerOfferView = {
   link: RetailerLink | null;
   /** Freshness of the current price, its verified saving and whether it is a Deal. */
   pricing: OfferPricing;
+  /** Coupon, cashback and stated terms, and whether a coupon's saving counts; never part of `pricing` or Deal status. */
+  promotions: OfferPromotions;
 };
 
 export type ProductPage = {
@@ -87,6 +91,10 @@ export type ProductPage = {
    * first (then retailer name); affiliate status never changes the order.
    */
   offers: RetailerOfferView[];
+  /** What the Product includes when it is a Bundle; null otherwise. */
+  bundleContents: BundleItemView[] | null;
+  /** Bundles that include this Product, listed apart from its own offers. */
+  includedInBundles: BundleSummary[];
 };
 
 /** Creates or updates a retailer identified by its slug. */
@@ -209,7 +217,7 @@ export async function getProductPage(slug: string, now: Date = new Date()): Prom
     asc(retailerOffers.priceMinor),
     asc(retailers.name),
   );
-  const [pricing, links] = await Promise.all([
+  const [pricing, links, contents, includedInBundles] = await Promise.all([
     assessOffers(offerRows, now),
     offerRows.length
       ? db
@@ -219,6 +227,9 @@ export async function getProductPage(slug: string, now: Date = new Date()): Prom
             affiliateUrl: retailerOffers.affiliateUrl,
             deliveryRegions: retailerOffers.deliveryRegions,
             approvedDomains: retailers.approvedDomains,
+            coupon: retailerOffers.coupon,
+            cashback: retailerOffers.cashback,
+            purchaseConditions: retailerOffers.purchaseConditions,
           })
           .from(retailerOffers)
           .innerJoin(retailers, eq(retailers.id, retailerOffers.retailerId))
@@ -229,6 +240,8 @@ export async function getProductPage(slug: string, now: Date = new Date()): Prom
             ),
           )
       : [],
+    listBundleContents([productId]),
+    listBundlesIncluding(productId),
   ]);
   const linkRows = new Map(links.map((row) => [row.id, row]));
 
@@ -243,13 +256,18 @@ export async function getProductPage(slug: string, now: Date = new Date()): Prom
               parentCategorySlug && parentCategoryName ? { slug: parentCategorySlug, name: parentCategoryName } : null,
           }
         : null,
+    bundleContents: contents.get(productId) ?? null,
+    includedInBundles,
     offers: offerRows.map((row) => {
       const extra = linkRows.get(row.id)!;
       const url = extra.retailerUrl?.trim();
+      const currency = row.currency as Money["currency"];
+      const price: Money = { amountMinor: row.priceMinor, currency };
+      const offerPricing = pricing.get(row.id)!;
       return {
         id: row.id,
         retailer: { slug: row.retailerSlug, name: row.retailerName },
-        price: { amountMinor: row.priceMinor, currency: row.currency as Money["currency"] },
+        price,
         stockStatus: row.stockStatus,
         lastCheckedAt: row.lastCheckedAt,
         deliveryRegions: extra.deliveryRegions,
@@ -257,7 +275,17 @@ export async function getProductPage(slug: string, now: Date = new Date()): Prom
           url && checkRetailerUrl(url, extra.approvedDomains) === "ok"
             ? { url, affiliate: Boolean(extra.affiliateUrl?.trim()) }
             : null,
-        pricing: pricing.get(row.id)!,
+        pricing: offerPricing,
+        promotions: assessOfferPromotions({
+          coupon: extra.coupon,
+          cashback: extra.cashback,
+          statedTerms: extra.purchaseConditions,
+          lastCheckedAt: row.lastCheckedAt,
+          price,
+          pricing: offerPricing,
+          comparisonPrice: row.comparisonPriceMinor === null ? null : { amountMinor: row.comparisonPriceMinor, currency },
+          now,
+        }),
       };
     }),
   };

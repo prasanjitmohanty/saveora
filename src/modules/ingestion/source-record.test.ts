@@ -76,6 +76,9 @@ describe("normaliseSourceRecord", () => {
         promotionText: "Save £20 until 31 December",
         offerExpiresAt: new Date("2026-12-31T23:59:00Z"),
         sourceLastUpdatedAt: new Date("2026-11-20T08:00:00Z"),
+        voucher: null,
+        cashback: null,
+        bundleItems: null,
       },
     });
   });
@@ -147,5 +150,60 @@ describe("normaliseSourceRecord", () => {
     expect(result.ok && result.record.gtin).toBe("5012345678931");
     const noGtin = normaliseSourceRecord(fields({ gtin: "" }), feed);
     expect(noGtin.ok && noGtin.record.gtin).toBeNull();
+  });
+
+  it("keeps a voucher's stated terms: only an explicit everyone is unrestricted, and only yes or no is stated", () => {
+    const voucher = (overrides: Partial<SourceRecordFields>) => {
+      const result = normaliseSourceRecord(fields({ voucherCode: "SAVE10", ...overrides }), feed);
+      return result.ok ? result.record.voucher : reasons(result);
+    };
+    expect(
+      voucher({
+        voucherDiscount: "10%",
+        voucherMinimumSpend: "50",
+        voucherEligibility: "All customers",
+        voucherStackable: "Yes",
+        voucherExpiresAt: "2026-12-31T23:59:00Z",
+      }),
+    ).toEqual({
+      code: "SAVE10",
+      discount: { kind: "percent", percent: 10 },
+      minimumSpend: { amountMinor: 5000, currency: "GBP" },
+      eligibility: { audience: "everyone" },
+      stackable: "yes",
+      terms: null,
+      expiresAt: new Date("2026-12-31T23:59:00Z"),
+    });
+    expect(voucher({ voucherEligibility: "new-customers" })).toMatchObject({
+      eligibility: { audience: "restricted", restriction: "New customers only" },
+    });
+    expect(voucher({ voucherEligibility: "Blue Light card holders", voucherStackable: "maybe" })).toMatchObject({
+      discount: null,
+      eligibility: { audience: "restricted", restriction: "Blue Light card holders" },
+      stackable: "not_stated",
+    });
+    expect(voucher({})).toMatchObject({ eligibility: { audience: "not_stated" }, stackable: "not_stated" });
+  });
+
+  it("rejects promotion and Bundle data it can't read, with reasons", () => {
+    const result = normaliseSourceRecord(
+      fields({
+        voucherDiscount: "ten percent",
+        cashbackAmount: "150%",
+        bundleItems: [{ gtin: "5012345678932", quantity: "2" }, { brand: "Lumio", quantity: "0" }],
+      }),
+      feed,
+    );
+    expect(reasons(result)).toEqual([
+      "Voucher discount “ten percent” is not an amount like 5.00 or a percentage like 10%",
+      "Voucher terms are given without a voucher code",
+      "Cashback “150%” is not an amount like 20.00 or a percentage like 5%",
+      "Bundle item 1 GTIN 5012345678932 is not a valid GTIN",
+      "Bundle item 2 needs a GTIN, or a brand and MPN",
+      "Bundle item 2 quantity “0” is not a whole number from 1 to 99",
+    ]);
+    expect(reasons(normaliseSourceRecord(fields({ bundleItems: [{ gtin: "5012345678931" }] }), feed))).toEqual([
+      "A Bundle must include more than one item",
+    ]);
   });
 });

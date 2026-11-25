@@ -10,3 +10,7 @@ export const dateTimeFormat = new Intl.DateTimeFormat("en-GB", {
   timeStyle: "short",
   timeZone: "Europe/London",
 });
+
+/** A text label naming what something is (e.g. "Bundle"), never conveyed by colour alone. */
+export const typeLabelClass =
+  "inline-block rounded border border-slate-700 bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-900";

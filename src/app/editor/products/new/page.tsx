@@ -22,7 +22,7 @@ export default async function NewProductPage() {
       <ProductForm
         action={createProductAction}
         categories={categories}
-        defaults={{ brand: "", name: "", variantAttributes: "", gtin: "", mpn: "", categorySlug: "" }}
+        defaults={{ brand: "", name: "", variantAttributes: "", gtin: "", mpn: "", categorySlug: "", bundleItems: "" }}
         submitLabel="Create Product"
       />
     </>

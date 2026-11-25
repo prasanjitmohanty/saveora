@@ -8,8 +8,13 @@
 //       "title", "description", "image_url", "link", "tracking_link", "size", "colour",
 //       "condition", "category", "price", "was_price", "currency", "availability",
 //       "stock_quantity", "delivery_cost", "delivery_regions", "promotion",
-//       "expires_at", "last_updated" }] }
-// Values are text or numbers; `delivery_regions` is a list or comma-separated text.
+//       "expires_at", "last_updated", "voucher_code", "voucher_discount",
+//       "voucher_minimum_spend", "voucher_eligibility", "voucher_stackable",
+//       "voucher_terms", "voucher_expires_at", "cashback", "cashback_eligibility",
+//       "cashback_redemption", "cashback_expires_at",
+//       "bundle_items": [{ "gtin", "mpn", "brand", "title", "quantity" }] }] }
+// Values are text or numbers; `delivery_regions` is a list or comma-separated text;
+// `bundle_items` lists what a Bundle includes (each item by GTIN, or brand and MPN).
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -43,7 +48,18 @@ const fieldNames = {
   promotion: "promotionText",
   expires_at: "offerExpiresAt",
   last_updated: "sourceLastUpdatedAt",
-} as const satisfies Record<string, Exclude<keyof SourceRecordFields, "deliveryRegions">>;
+  voucher_code: "voucherCode",
+  voucher_discount: "voucherDiscount",
+  voucher_minimum_spend: "voucherMinimumSpend",
+  voucher_eligibility: "voucherEligibility",
+  voucher_stackable: "voucherStackable",
+  voucher_terms: "voucherTerms",
+  voucher_expires_at: "voucherExpiresAt",
+  cashback: "cashbackAmount",
+  cashback_eligibility: "cashbackEligibility",
+  cashback_redemption: "cashbackRedemption",
+  cashback_expires_at: "cashbackExpiresAt",
+} as const satisfies Record<string, Exclude<keyof SourceRecordFields, "deliveryRegions" | "bundleItems">>;
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -74,6 +90,23 @@ function readEntry(raw: unknown, position: number): FeedEntry {
     problems.push("Field “delivery_regions” must be a list of regions or comma-separated text");
   }
   fields.deliveryRegions = fields.deliveryRegions?.map((region) => region.trim()).filter(Boolean);
+
+  const bundle = raw.bundle_items;
+  if (Array.isArray(bundle)) {
+    fields.bundleItems = [];
+    for (const item of bundle) {
+      const values = isObject(item)
+        ? (["gtin", "mpn", "brand", "title", "quantity"] as const).map((name) => [name, scalar(item[name])] as const)
+        : null;
+      if (!values || values.some(([, value]) => value === null)) {
+        problems.push("Field “bundle_items” must list objects with text or number values");
+        break;
+      }
+      fields.bundleItems.push(Object.fromEntries(values.filter(([, value]) => value !== undefined)));
+    }
+  } else if (bundle !== undefined && bundle !== null) {
+    problems.push("Field “bundle_items” must be a list");
+  }
 
   if (problems.length) {
     const id = scalar(raw.id);

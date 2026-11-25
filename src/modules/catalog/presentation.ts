@@ -1,6 +1,14 @@
 import { formatMoney } from "@/lib/money";
 import { instantToLondonLocal, londonDate } from "@/lib/london-time";
 import type { ComparisonEvidence } from "./deals";
+import type {
+  CashbackTerms,
+  CouponEligibility,
+  CouponNotCountedReason,
+  CouponTerms,
+  PromotionValue,
+  Stackability,
+} from "./promotions";
 import type { DeliveryRegion, PublicationState, StockStatus } from "./schema";
 
 export const stockStatusLabels: Record<StockStatus, string> = {
@@ -44,6 +52,7 @@ export const auditFieldLabels: Record<string, string> = {
   gtin: "GTIN",
   mpn: "Manufacturer part number",
   category: "Category",
+  bundleItems: "Bundle contents",
   retailer: "Retailer",
   priceMinor: "Price",
   stockStatus: "Stock status",
@@ -56,6 +65,8 @@ export const auditFieldLabels: Record<string, string> = {
   comparisonPriceMinor: "Comparison price",
   comparisonPriceSource: "Comparison price source",
   comparisonPriceObservedAt: "Comparison price observed at",
+  coupon: "Coupon Code",
+  cashback: "Retailer Cashback",
   publicationState: "Publication state",
   needsMatchReview: "Product match",
   matchReviewNote: "Match review note",
@@ -89,6 +100,12 @@ export function formatAuditValue(field: string, value: unknown): string {
       return value ? "Paused" : "Active";
     case "comparisonPriceObservedAt":
       return observedAtFormat.format(new Date(String(value)));
+    case "coupon":
+      return describeCouponForAudit(value as CouponTerms);
+    case "cashback":
+      return describeCashbackForAudit(value as CashbackTerms);
+    case "bundleItems":
+      return (value as string[]).join("; ");
     case "variantAttributes":
       return (
         Object.entries(value as Record<string, string>)
@@ -138,4 +155,63 @@ export function describeDeliveryRegions(regions: readonly DeliveryRegion[]): str
   if (known.every((region) => regions.includes(region))) return "Delivers across the UK";
   if (!regions.length) return "Delivery regions not stated";
   return `Delivers to ${regionList.format(known.filter((region) => regions.includes(region)).map((region) => deliveryRegionLabels[region]))}`;
+}
+
+/** A London calendar date (`YYYY-MM-DD`) for shoppers, e.g. "31 Dec 2026". */
+export function formatLondonDate(date: string): string {
+  return evidenceDateFormat.format(new Date(`${date}T12:00:00Z`));
+}
+
+/** A promotion value, e.g. "10% off", "£5.00 off" or "£20.00 back". */
+export function describePromotionValue(value: PromotionValue, effect: "off" | "back"): string {
+  const amount = value.kind === "percent" ? `${value.percent}%` : formatMoney({ amountMinor: value.amountMinor, currency: "GBP" });
+  return `${amount} ${effect}`;
+}
+
+export function describeCouponEligibility(eligibility: CouponEligibility): string {
+  if (eligibility.audience === "everyone") return "Every shopper";
+  if (eligibility.audience === "restricted") return eligibility.restriction;
+  return "Not stated";
+}
+
+export const stackabilityLabels: Record<Stackability, string> = {
+  yes: "Yes, the source says so",
+  no: "No, the source says not",
+  not_stated: "Not stated",
+};
+
+/** Why a coupon's saving isn't counted, for shoppers. */
+export const couponNotCountedLabels: Record<CouponNotCountedReason, string> = {
+  restricted: "Only some shoppers can use this code",
+  eligibility_not_stated: "The source doesn’t say who can use this code",
+  reduction_not_stated: "The source doesn’t state the reduction in a form we can check",
+  minimum_spend_not_met: "This price is below the code’s minimum spend",
+  reduction_exceeds_price: "The stated reduction is more than this price",
+  not_combinable: "The source doesn’t confirm the code can be combined with the reduction already in this price",
+  unverified: "The code hasn’t been checked in the last 24 hours",
+};
+
+function describeCouponForAudit(coupon: CouponTerms): string {
+  const parts = [
+    coupon.reduction ? describePromotionValue(coupon.reduction, "off") : "reduction not stated",
+    ...(coupon.minimumSpendMinor === null
+      ? []
+      : [`minimum spend ${formatMoney({ amountMinor: coupon.minimumSpendMinor, currency: "GBP" })}`]),
+    coupon.eligibility.audience === "not_stated" ? "who can use it not stated" : describeCouponEligibility(coupon.eligibility),
+    `combinable: ${stackabilityLabels[coupon.stackable]}`,
+    ...(coupon.expiresOn ? [`ends ${formatLondonDate(coupon.expiresOn)}`] : []),
+    ...(coupon.terms ? [`terms: ${coupon.terms}`] : []),
+    `source: ${coupon.source}`,
+  ];
+  return `${coupon.code}: ${parts.join("; ")}`;
+}
+
+function describeCashbackForAudit(cashback: CashbackTerms): string {
+  return [
+    describePromotionValue(cashback.amount, "back"),
+    `who can claim: ${cashback.eligibility ?? "not stated"}`,
+    `how to claim: ${cashback.redemption ?? "not stated"}`,
+    ...(cashback.expiresOn ? [`ends ${formatLondonDate(cashback.expiresOn)}`] : []),
+    `source: ${cashback.source}`,
+  ].join("; ");
 }

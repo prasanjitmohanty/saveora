@@ -15,6 +15,7 @@
 import { and, asc, desc, eq, exists, gt, gte, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import type { Money } from "@/lib/money";
+import { listBundleContents, type BundleItemView } from "./bundles";
 import { loadDealRules } from "./deal-rules";
 import { FRESHNESS_WINDOW_MS, type VerifiedSaving } from "./deals";
 import {
@@ -23,6 +24,7 @@ import {
   parentCategories,
   shopperVisibleOfferColumns,
 } from "./pricing";
+import { assessOfferPromotions, type OfferPromotions } from "./promotions";
 import {
   merchantReliability,
   rankDeals,
@@ -98,6 +100,10 @@ export type DealListing = {
   lastVerifiedAt: Date;
   /** When the current price was first observed. */
   dealSince: Date | null;
+  /** Coupon and cashback terms; they never change the price, the saving or Deal status. */
+  promotions: OfferPromotions;
+  /** What the Product includes when it is a Bundle; null otherwise. */
+  bundleContents: BundleItemView[] | null;
 };
 
 export type DealSearchResult = {
@@ -237,6 +243,8 @@ export async function searchDeals(search: DealSearch = {}): Promise<DealSearchRe
           ...shopperVisibleOfferColumns,
           retailerId: retailerOffers.retailerId,
           deliveryRegions: retailerOffers.deliveryRegions,
+          coupon: retailerOffers.coupon,
+          cashback: retailerOffers.cashback,
           productSlug: products.slug,
           productBrand: products.brand,
           productName: products.name,
@@ -257,13 +265,14 @@ export async function searchDeals(search: DealSearch = {}): Promise<DealSearchRe
     merchantOfferCounts([...new Set(candidates.map((offer) => offer.retailerId))], now),
   ]);
 
-  type Ranked = RankableDeal & { listing: DealListing; productId: string };
+  type Ranked = RankableDeal & { listing: Omit<DealListing, "bundleContents">; productId: string };
   const deals: Ranked[] = [];
   for (const offer of candidates) {
     const assessed = pricing.get(offer.id)!;
     const saving = assessed.verifiedSaving;
     if (!assessed.isDeal || assessed.freshness !== "fresh" || !saving || !assessed.lastVerifiedAt) continue;
     if (search.minSavingPercent !== undefined && saving.percent < search.minSavingPercent) continue;
+    const price: Money = { amountMinor: offer.priceMinor, currency: offer.currency as Money["currency"] };
     deals.push({
       id: offer.id,
       productId: offer.productId,
@@ -283,12 +292,23 @@ export async function searchDeals(search: DealSearch = {}): Promise<DealSearchRe
           variantAttributes: offer.productVariantAttributes,
         },
         retailer: { slug: offer.retailerSlug, name: offer.retailerName },
-        price: { amountMinor: offer.priceMinor, currency: offer.currency as Money["currency"] },
+        price,
         stockStatus: offer.stockStatus,
         deliveryRegions: offer.deliveryRegions,
         verifiedSaving: saving,
         lastVerifiedAt: assessed.lastVerifiedAt,
         dealSince: assessed.currentPriceSince,
+        promotions: assessOfferPromotions({
+          coupon: offer.coupon,
+          cashback: offer.cashback,
+          statedTerms: null,
+          lastCheckedAt: offer.lastCheckedAt,
+          price,
+          pricing: assessed,
+          comparisonPrice:
+            offer.comparisonPriceMinor === null ? null : { amountMinor: offer.comparisonPriceMinor, currency: price.currency },
+          now,
+        }),
       },
     });
   }
@@ -315,8 +335,10 @@ export async function searchDeals(search: DealSearch = {}): Promise<DealSearchRe
           .map(({ slug, brand, name, variantAttributes }) => ({ slug, brand, name, variantAttributes }))
       : [];
 
+  const pageDeals = ranked.slice((page - 1) * pageSize, page * pageSize);
+  const contents = await listBundleContents([...new Set(pageDeals.map((deal) => deal.productId))]);
   return {
-    deals: ranked.slice((page - 1) * pageSize, page * pageSize).map((deal) => deal.listing),
+    deals: pageDeals.map((deal) => ({ ...deal.listing, bundleContents: contents.get(deal.productId) ?? null })),
     total: ranked.length,
     page,
     pageSize,
