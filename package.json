@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "npm run db:test:up && playwright test",
+    "predeploy": "npm run lint && npm run typecheck && npm test && npm run build",
     "db:up": "docker compose up -d --wait postgres",
     "db:test:up": "docker compose up -d --wait postgres-test",
     "db:down": "docker compose stop",
@@ -23,8 +24,12 @@
     "db:seed": "node --env-file-if-exists=.env --import tsx src/db/seed.ts",
     "editor:provision": "node --env-file-if-exists=.env --import tsx src/cli/provision-editor.ts",
     "ingest:run": "node --env-file-if-exists=.env --import tsx src/cli/run-ingestion.ts",
+    "ingest:pause": "node --env-file-if-exists=.env --import tsx src/cli/pause-ingestion.ts",
     "clicks:rollup": "node --env-file-if-exists=.env --import tsx src/cli/rollup-clicks.ts",
-    "commissions:import": "node --env-file-if-exists=.env --import tsx src/cli/import-commissions.ts"
+    "commissions:import": "node --env-file-if-exists=.env --import tsx src/cli/import-commissions.ts",
+    "ops:check-alerts": "node --env-file-if-exists=.env --import tsx src/cli/check-alerts.ts",
+    "ops:bench-search": "node --env-file-if-exists=.env --import tsx src/cli/bench-search.ts",
+    "ops:restore-drill": "bash scripts/verify-backup-restore.sh"
   },
   "repository": {
     "type": "git",
