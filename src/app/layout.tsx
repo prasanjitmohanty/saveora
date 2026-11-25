@@ -62,6 +62,10 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
               We may earn commission when you buy through some retailer links.{" "}
               <Link href="/affiliate-disclosure" className={linkClass}>
                 Affiliate disclosure
+              </Link>{" "}
+              ·{" "}
+              <Link href="/contact" className={linkClass}>
+                Contact and issue escalation
               </Link>
             </p>
           </div>

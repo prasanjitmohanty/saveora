@@ -11,6 +11,7 @@ import { londonDate } from "@/lib/london-time";
 import type { Money } from "@/lib/money";
 import { dealRuleFor, loadDealRules, type DealRules } from "./deal-rules";
 import { assessOfferPricing, type DealRule, type OfferPricing, type PriceObservationSpan } from "./deals";
+import { listOpenReportCounts } from "./reports";
 import { categories, priceObservations, products, retailerOffers, retailers } from "./schema";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -21,11 +22,12 @@ export type OfferDealStatus = OfferPricing & { offerId: string; productId: strin
 /** The parent of a Product's category (the taxonomy has two levels). */
 export const parentCategories = alias(categories, "parent_categories");
 
-/** Shopper-visible Retailer Offers are published and unexpired (London date). */
-export function isShopperVisible(): SQL {
+/** Shopper-visible Retailer Offers are published, unsuppressed, and unexpired (London date). */
+export function isShopperVisible(now: Date = new Date()): SQL {
   return and(
     eq(retailerOffers.publicationState, "published"),
-    or(isNull(retailerOffers.expiresOn), gte(retailerOffers.expiresOn, londonDate())),
+    isNull(retailerOffers.suppressedAt),
+    or(isNull(retailerOffers.expiresOn), gte(retailerOffers.expiresOn, londonDate(now))),
   )!;
 }
 
@@ -60,7 +62,7 @@ export type PricedOfferRow = {
 };
 
 /** Published, unexpired Retailer Offers (what shoppers see) matching `where`, with their pricing inputs. */
-export function selectShopperVisibleOffers(where?: SQL) {
+export function selectShopperVisibleOffers(where?: SQL, now?: Date) {
   return getDb()
     .select(shopperVisibleOfferColumns)
     .from(retailerOffers)
@@ -68,7 +70,7 @@ export function selectShopperVisibleOffers(where?: SQL) {
     .innerJoin(products, eq(products.id, retailerOffers.productId))
     .leftJoin(categories, eq(categories.id, products.categoryId))
     .leftJoin(parentCategories, eq(parentCategories.id, categories.parentId))
-    .where(and(isShopperVisible(), where));
+    .where(and(isShopperVisible(now), where));
 }
 
 const spanColumns = {
@@ -99,7 +101,7 @@ export async function assessOffers(
   const since = new Date(now.getTime() - lookbackDays * DAY_MS);
   const ids = offers.map((offer) => offer.id);
   const db = getDb();
-  const [recent, latest] = await Promise.all([
+  const [recent, latest, openReports] = await Promise.all([
     db
       .select(spanColumns)
       .from(priceObservations)
@@ -109,6 +111,7 @@ export async function assessOffers(
       .from(priceObservations)
       .where(inArray(priceObservations.offerId, ids))
       .orderBy(priceObservations.offerId, desc(priceObservations.lastObservedAt), desc(priceObservations.createdAt)),
+    listOpenReportCounts(ids),
   ]);
   const spans = new Map<string, Map<string, PriceObservationSpan>>();
   for (const row of [...recent, ...latest]) {
@@ -123,26 +126,30 @@ export async function assessOffers(
 
   for (const offer of offers) {
     const currency = offer.currency as Money["currency"];
+    const base = assessOfferPricing({
+      currentPrice: { amountMinor: offer.priceMinor, currency },
+      observations: [...(spans.get(offer.id)?.values() ?? [])],
+      comparisonPrice:
+        offer.comparisonPriceMinor !== null &&
+        offer.comparisonPriceSource !== null &&
+        offer.comparisonPriceObservedAt !== null &&
+        offer.comparisonPriceOrigin !== null
+          ? {
+              price: { amountMinor: offer.comparisonPriceMinor, currency },
+              source: offer.comparisonPriceSource,
+              observedAt: offer.comparisonPriceObservedAt,
+              origin: offer.comparisonPriceOrigin,
+            }
+          : null,
+      rule: rules.get(offer.id) ?? null,
+      now,
+    });
+    const hasOpenReport = (openReports.get(offer.id) ?? 0) > 0;
     assessments.set(
       offer.id,
-      assessOfferPricing({
-        currentPrice: { amountMinor: offer.priceMinor, currency },
-        observations: [...(spans.get(offer.id)?.values() ?? [])],
-        comparisonPrice:
-          offer.comparisonPriceMinor !== null &&
-          offer.comparisonPriceSource !== null &&
-          offer.comparisonPriceObservedAt !== null &&
-          offer.comparisonPriceOrigin !== null
-            ? {
-                price: { amountMinor: offer.comparisonPriceMinor, currency },
-                source: offer.comparisonPriceSource,
-                observedAt: offer.comparisonPriceObservedAt,
-                origin: offer.comparisonPriceOrigin,
-              }
-            : null,
-        rule: rules.get(offer.id) ?? null,
-        now,
-      }),
+      hasOpenReport
+        ? { ...base, verifiedSaving: null, isDeal: false, claimsPausedForReport: true }
+        : base,
     );
   }
   return assessments;

@@ -134,6 +134,13 @@
       "when": 1795635807781,
       "tag": "0018_outbound_clicks",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795642321937,
+      "tag": "0019_offer_freshness_and_reports",
+      "breakpoints": true
     }
   ]
 }

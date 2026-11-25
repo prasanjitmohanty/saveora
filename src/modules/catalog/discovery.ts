@@ -12,7 +12,7 @@
 // memory. The work therefore grows with the number of current price drops,
 // not the size of the catalog; if that set outgrows a request, materialise
 // Deal status into a read table refreshed by the scheduled ingestion job.
-import { and, asc, desc, eq, exists, gt, gte, inArray, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, gte, inArray, isNull, lte, notExists, or, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import type { Money } from "@/lib/money";
 import { listBundleContents, type BundleItemView } from "./bundles";
@@ -36,6 +36,7 @@ import {
 } from "./ranking";
 import {
   categories,
+  offerReports,
   priceObservations,
   products,
   retailerOffers,
@@ -218,7 +219,14 @@ export async function searchDeals(search: DealSearch = {}): Promise<DealSearchRe
         .where(and(eq(priceObservations.offerId, retailerOffers.id), condition)),
     );
   const conditions: (SQL | undefined)[] = [
-    isShopperVisible(),
+    isShopperVisible(now),
+    isNull(retailerOffers.sourceMissingSince),
+    notExists(
+      db
+        .select({ one: sql`1` })
+        .from(offerReports)
+        .where(and(eq(offerReports.offerId, retailerOffers.id), eq(offerReports.status, "open"))),
+    ),
     or(inArray(categories.slug, ruleCategories), inArray(parentCategories.slug, ruleCategories)),
     observed(
       and(gte(priceObservations.lastObservedAt, freshSince), eq(priceObservations.priceMinor, retailerOffers.priceMinor))!,

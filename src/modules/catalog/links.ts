@@ -50,6 +50,7 @@ export async function getOfferLinkTargets(
       affiliateUrl: retailerOffers.affiliateUrl,
       publicationState: retailerOffers.publicationState,
       expiresOn: retailerOffers.expiresOn,
+      suppressedAt: retailerOffers.suppressedAt,
     })
     .from(retailerOffers)
     .innerJoin(retailers, eq(retailers.id, retailerOffers.retailerId))
@@ -74,7 +75,9 @@ export async function getOfferLinkTargets(
         visibility:
           row.publicationState === "draft"
             ? "draft"
-            : row.publicationState === "published" && (row.expiresOn === null || row.expiresOn >= today)
+            : row.publicationState === "published" &&
+                row.suppressedAt === null &&
+                (row.expiresOn === null || row.expiresOn >= today)
               ? "visible"
               : "withdrawn",
       },

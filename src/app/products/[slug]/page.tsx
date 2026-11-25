@@ -16,6 +16,8 @@ import {
   type BundleItemView,
   type BundleSummary,
   type DeliveryRegion,
+  type ExpiredOfferSummary,
+  type LiveAlternative,
   type OfferPromotions,
   type RegionalOffer,
   type RetailerOfferView,
@@ -37,7 +39,7 @@ type Props = { params: Promise<{ slug: string }>; searchParams: Promise<SearchPa
 const loadProductPage = cache(async (slug: string, region: DeliveryRegion | null) => {
   await connection();
   const page = await getProductPage(slug, { region: region ?? undefined });
-  if (!page) notFound();
+  if (!page || page.lifecycle === "gone") notFound();
   const links = await listOfferLinks(page.offers.map((offer) => offer.id));
   return { ...page, links };
 });
@@ -59,10 +61,9 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
 
 export default async function ProductPage({ params, searchParams }: Props) {
   const region = parseRegion(await searchParams);
-  const { product, category, offers, links, bundleContents, includedInBundles } = await loadProductPage(
-    (await params).slug,
-    region,
-  );
+  const { product, category, lifecycle, offers, expiredOffers, alternatives, links, bundleContents, includedInBundles } =
+    await loadProductPage((await params).slug, region);
+  const allUnverified = offers.length > 0 && offers.every((offer) => offer.pricing.freshness === "stale");
   const details: [term: string, value: string][] = [["Brand", product.brand], ...variantAttributeEntries(product)];
   if (product.gtin) details.push(["GTIN", product.gtin]);
   if (product.mpn) details.push(["Manufacturer part number", product.mpn]);
@@ -117,7 +118,12 @@ export default async function ProductPage({ params, searchParams }: Props) {
           Retailer offers
         </h2>
         {offers.length === 0 ? (
-          <p className="mt-3 text-slate-700">No retailer offers are currently available for this product.</p>
+          <>
+            <p className="mt-3 text-slate-700">No retailer offers are currently available for this product.</p>
+            {lifecycle === "expired" && (
+              <ExpiredOfferNotice expiredOffers={expiredOffers} alternatives={alternatives} region={region} />
+            )}
+          </>
         ) : (
           <>
             <p className="mt-2 text-slate-700">
@@ -126,6 +132,14 @@ export default async function ProductPage({ params, searchParams }: Props) {
               marked Deal have a verified saving; the others are shown at their current price. Delivery charges are shown
               separately from the item price. Whether a link earns us commission never changes the order.
             </p>
+            {allUnverified && (
+              <div role="note" aria-label="Unverified offers notice" className="mt-3 rounded border border-amber-700 bg-amber-50 p-3 text-sm text-amber-950">
+                <p>
+                  <strong>Unverified prices</strong>: these offers haven’t been checked in the last 24 hours, so no
+                  savings claims are shown.
+                </p>
+              </div>
+            )}
             <AffiliateDisclosure id="offers-affiliate-disclosure" />
             <NationForm path={`/products/${product.slug}`} region={region} />
             <OffersTable offers={offers} links={links} region={region} />
@@ -276,6 +290,11 @@ function OffersTable({
                     {offer.promotions.coupon.terms.code}
                   </span>
                 )}
+                {offer.pricing.claimsPausedForReport && (
+                  <span className="mt-1 block text-xs font-medium text-amber-900">
+                    Under review – savings claim paused while we check a shopper report
+                  </span>
+                )}
               </td>
               {showSavings && (
                 <td className="py-3 pr-4">
@@ -285,6 +304,10 @@ function OffersTable({
                       lastVerifiedAt={offer.pricing.lastVerifiedAt}
                       combined={offer.promotions.combinedSaving}
                     />
+                  ) : offer.pricing.claimsPausedForReport ? (
+                    <span className="text-sm text-amber-900">Savings claim paused while under review</span>
+                  ) : offer.pricing.freshness === "stale" ? (
+                    <span className="text-sm text-slate-700">Price unverified – no savings claim</span>
                   ) : (
                     <span className="text-sm text-slate-700">No verified saving – current price only</span>
                   )}
@@ -309,9 +332,19 @@ function OffersTable({
               )}
               <td className="py-3 pr-4 text-slate-700">
                 <time dateTime={offer.lastCheckedAt.toISOString()}>{dateTimeFormat.format(offer.lastCheckedAt)}</time>
+                {offer.pricing.freshness === "stale" && (
+                  <p className="mt-1 text-xs font-semibold text-amber-900">
+                    Unverified – not checked in the last 24 hours
+                  </p>
+                )}
               </td>
               <td className="py-3">
                 <RetailerAction retailerName={offer.retailer.name} link={links.get(offer.id)} />
+                <p className="mt-1 text-sm">
+                  <Link href={`/report?offer=${offer.id}`} className={`${linkClass} inline-flex min-h-11 items-center`}>
+                    Report an issue<span className="sr-only"> with {offer.retailer.name}’s offer</span>
+                  </Link>
+                </p>
               </td>
             </tr>
           ))}
@@ -392,6 +425,64 @@ function DealDetails({
         Current price verified{" "}
         <time dateTime={lastVerifiedAt.toISOString()}>{dateTimeFormat.format(lastVerifiedAt)}</time>
       </p>
+    </div>
+  );
+}
+
+function ExpiredOfferNotice({
+  expiredOffers,
+  alternatives,
+  region,
+}: {
+  expiredOffers: ExpiredOfferSummary[];
+  alternatives: LiveAlternative[];
+  region: DeliveryRegion | null;
+}) {
+  return (
+    <div className="mt-4 space-y-6">
+      <div role="note" aria-label="Expired offer notice" className="rounded border border-slate-400 bg-slate-50 p-4 text-sm">
+        <p className="font-semibold text-slate-900">Expired offers</p>
+        <p className="mt-1 text-slate-700">
+          Previous offers for this product have expired or been withdrawn, so no savings claims or retailer links are
+          active.
+        </p>
+        {expiredOffers.length > 0 && (
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-slate-700">
+            {expiredOffers.map((item, index) => (
+              <li key={`${item.retailerName}-${index}`}>
+                {item.retailerName} – ended{" "}
+                <time dateTime={item.endedAt.toISOString()}>{dateTimeFormat.format(item.endedAt)}</time>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {alternatives.length > 0 && (
+        <section aria-labelledby="alternatives-heading">
+          <h3 id="alternatives-heading" className="text-lg font-semibold">
+            Live alternatives
+          </h3>
+          <p className="mt-1 text-sm text-slate-700">
+            Other products in this category with current retailer offers:
+          </p>
+          <ul className="mt-3 grid gap-4 sm:grid-cols-2">
+            {alternatives.map((alternative) => (
+              <li key={alternative.product.slug} className="rounded-lg border border-slate-300 p-4">
+                <p className="font-semibold">
+                  <Link href={regionHref(`/products/${alternative.product.slug}`, region)} className={linkClass}>
+                    {listedName(alternative.product)}
+                  </Link>
+                </p>
+                <p className="mt-1 text-sm text-slate-700">
+                  From {formatMoney(alternative.lowestPrice)} (
+                  {alternative.offerCount === 1 ? "1 retailer offer" : `${alternative.offerCount} retailer offers`})
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }

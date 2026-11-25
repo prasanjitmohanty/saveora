@@ -7,7 +7,7 @@ import { absoluteUrl } from "@/lib/site";
 export default async function robots(): Promise<MetadataRoute.Robots> {
   await connection();
   return {
-    rules: { userAgent: "*", allow: "/", disallow: ["/editor", "/go"] },
+    rules: { userAgent: "*", allow: "/", disallow: ["/editor", "/go", "/report"] },
     sitemap: absoluteUrl("/sitemap.xml"),
   };
 }

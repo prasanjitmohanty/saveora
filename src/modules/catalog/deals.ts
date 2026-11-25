@@ -73,6 +73,8 @@ export type OfferPricing = {
   /** The evidenced saving on the current price, whether or not it is large enough for a Deal. */
   verifiedSaving: VerifiedSaving | null;
   isDeal: boolean;
+  /** True when an open shopper report temporarily pauses savings claims while editors check the offer. */
+  claimsPausedForReport?: boolean;
 };
 
 export type OfferPricingInput = {

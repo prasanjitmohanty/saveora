@@ -25,11 +25,18 @@ export function ConsoleHeader({ editor }: { editor: Editor }) {
             </Link>
           </li>
           {editorCan(editor, "catalog:edit") && (
-            <li>
-              <Link href="/editor/products/new" className={linkClass}>
-                Create a Product
-              </Link>
-            </li>
+            <>
+              <li>
+                <Link href="/editor/products/new" className={linkClass}>
+                  Create a Product
+                </Link>
+              </li>
+              <li>
+                <Link href="/editor/reports" className={linkClass}>
+                  Shopper reports
+                </Link>
+              </li>
+            </>
           )}
           {editorCan(editor, "ingestion:view") && (
             <li>

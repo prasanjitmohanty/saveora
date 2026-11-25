@@ -1,7 +1,9 @@
-import { asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
+import { londonDate, londonLocalToInstant } from "@/lib/london-time";
 import { assertValidMoney, type Money } from "@/lib/money";
-import type { OfferPricing } from "./deals";
+import { FRESHNESS_WINDOW_MS, type OfferPricing } from "./deals";
+import { assessExpiredProductState, type ExpiredProductState } from "./freshness";
 import {
   assessRegionalOffer,
   availabilityOrder,
@@ -11,7 +13,7 @@ import {
   type VatBasis,
 } from "./delivery";
 import { listBundleContents, listBundlesIncluding, type BundleItemView, type BundleSummary } from "./bundles";
-import { assessOffers, parentCategories, selectShopperVisibleOffers } from "./pricing";
+import { assessOffers, isShopperVisible, parentCategories, selectShopperVisibleOffers } from "./pricing";
 import { assessOfferPromotions, priceWithCountedCoupon, type OfferPromotions } from "./promotions";
 import {
   categories,
@@ -85,9 +87,29 @@ export type RetailerOfferView = {
   regional: RegionalOffer | null;
 };
 
+export type ExpiredOfferSummary = {
+  retailerName: string;
+  endedAt: Date;
+};
+
+export type LiveAlternative = {
+  product: ProductSummary;
+  lowestPrice: Money;
+  offerCount: number;
+};
+
+export type ProductPageLifecycle = "active" | ExpiredProductState;
+
 export type ProductPage = {
   product: ProductDetails;
   category: { slug: string; name: string; parent: { slug: string; name: string } | null } | null;
+  /**
+   * `active` when live offers exist; `expired` when all offers recently ended
+   * (show expired state + live alternatives, noindex); `gone` once past the
+   * expired grace window (return 404, never redirect); `none` when no offers
+   * ever existed.
+   */
+  lifecycle: ProductPageLifecycle;
   /**
    * Published, unexpired Retailer Offers ordered by current price, cheapest
    * first (then retailer name); affiliate status never changes the order.
@@ -96,6 +118,10 @@ export type ProductPage = {
    * (each still by price). Delivered totals never change the order.
    */
   offers: RetailerOfferView[];
+  /** Previously live offers that expired or were withdrawn (populated when `lifecycle === "expired"`). */
+  expiredOffers: ExpiredOfferSummary[];
+  /** Relevant live Products in the same category (populated when `lifecycle === "expired"`). */
+  alternatives: LiveAlternative[];
   /** What the Product includes when it is a Bundle; null otherwise. */
   bundleContents: BundleItemView[] | null;
   /** Bundles that include this Product, listed apart from its own offers. */
@@ -225,7 +251,7 @@ export async function getProductPage(slug: string, options: ProductPageOptions =
   if (!product) return null;
   const { id: productId, categorySlug, categoryName, parentCategorySlug, parentCategoryName, ...details } = product;
 
-  const offerRows = await selectShopperVisibleOffers(eq(retailerOffers.productId, productId)).orderBy(
+  const offerRows = await selectShopperVisibleOffers(eq(retailerOffers.productId, productId), now).orderBy(
     asc(retailerOffers.priceMinor),
     asc(retailers.name),
   );
@@ -257,6 +283,86 @@ export async function getProductPage(slug: string, options: ProductPageOptions =
   ]);
   const detailsById = new Map(offerDetails.map((row) => [row.id, row]));
 
+  let lifecycle: ProductPageLifecycle = "active";
+  let expiredOffers: ExpiredOfferSummary[] = [];
+  let alternatives: LiveAlternative[] = [];
+  if (offerRows.length === 0) {
+    const today = londonDate(now);
+    const endedRows = await db
+      .select({
+        retailerName: retailers.name,
+        expiresOn: retailerOffers.expiresOn,
+        suppressedAt: retailerOffers.suppressedAt,
+        sourceMissingSince: retailerOffers.sourceMissingSince,
+        updatedAt: retailerOffers.updatedAt,
+      })
+      .from(retailerOffers)
+      .innerJoin(retailers, eq(retailers.id, retailerOffers.retailerId))
+      .where(
+        and(
+          eq(retailerOffers.productId, productId),
+          or(
+            lt(retailerOffers.expiresOn, today),
+            isNotNull(retailerOffers.suppressedAt),
+            isNotNull(retailerOffers.sourceMissingSince),
+            eq(retailerOffers.publicationState, "unpublished"),
+          ),
+        ),
+      )
+      .orderBy(desc(retailerOffers.updatedAt));
+
+    const ended = endedRows.map((row) => {
+      const expiredInstant =
+        row.expiresOn && row.expiresOn < today ? londonLocalToInstant(`${row.expiresOn}T23:59`) : null;
+      const endedAt = row.suppressedAt ?? row.sourceMissingSince ?? expiredInstant ?? row.updatedAt;
+      return { retailerName: row.retailerName, endedAt };
+    });
+    lifecycle = assessExpiredProductState(
+      ended.map((item) => item.endedAt),
+      now,
+    );
+    if (lifecycle === "expired") {
+      expiredOffers = ended;
+      const targetCategorySlugs = [categorySlug, parentCategorySlug].filter((value): value is string => Boolean(value));
+      if (targetCategorySlugs.length) {
+        const altRows = await db
+          .select({
+            slug: products.slug,
+            brand: products.brand,
+            name: products.name,
+            variantAttributes: products.variantAttributes,
+            lowestPriceMinor: sql<number>`min(${retailerOffers.priceMinor})`.mapWith(Number),
+            offerCount: count(retailerOffers.id),
+          })
+          .from(retailerOffers)
+          .innerJoin(products, eq(products.id, retailerOffers.productId))
+          .leftJoin(categories, eq(categories.id, products.categoryId))
+          .leftJoin(parentCategories, eq(parentCategories.id, categories.parentId))
+          .where(
+            and(
+              isShopperVisible(now),
+              isNull(retailerOffers.sourceMissingSince),
+              ne(products.id, productId),
+              or(inArray(categories.slug, targetCategorySlugs), inArray(parentCategories.slug, targetCategorySlugs)),
+            ),
+          )
+          .groupBy(products.id)
+          .orderBy(asc(sql`min(${retailerOffers.priceMinor})`), asc(products.name))
+          .limit(4);
+        alternatives = altRows.map((row) => ({
+          product: {
+            slug: row.slug,
+            brand: row.brand,
+            name: row.name,
+            variantAttributes: row.variantAttributes,
+          },
+          lowestPrice: { amountMinor: row.lowestPriceMinor, currency: "GBP" },
+          offerCount: row.offerCount,
+        }));
+      }
+    }
+  }
+
   return {
     product: details,
     category:
@@ -268,6 +374,9 @@ export async function getProductPage(slug: string, options: ProductPageOptions =
               parentCategorySlug && parentCategoryName ? { slug: parentCategorySlug, name: parentCategoryName } : null,
           }
         : null,
+    lifecycle,
+    expiredOffers,
+    alternatives,
     bundleContents: contents.get(productId) ?? null,
     includedInBundles,
     offers: sortForRegion(offerRows.map((row) => {
@@ -338,4 +447,42 @@ export function variantSummary(product: Pick<ProductSummary, "variantAttributes"
   return variantAttributeEntries(product)
     .map(([, value]) => value)
     .join(", ");
+}
+
+export type CatalogFreshnessSummary = {
+  publishedOffers: number;
+  freshOffers: number;
+  staleOffers: number;
+  expiredOrSuppressedOffers: number;
+  /** Percentage (0–100) of live published offers verified within 24 hours; null when none are live. */
+  freshPercent: number | null;
+};
+
+/** Catalog-wide freshness & validity counts at `now` for owner reporting (Issue #12). */
+export async function summariseCatalogFreshness(options: { now?: Date } = {}): Promise<CatalogFreshnessSummary> {
+  const now = options.now ?? new Date();
+  const today = londonDate(now);
+  const freshSince = new Date(now.getTime() - FRESHNESS_WINDOW_MS);
+  const [row] = await getDb()
+    .select({
+      published: sql<number>`count(*) filter (where ${retailerOffers.publicationState} = 'published' and ${retailerOffers.suppressedAt} is null and ${retailerOffers.sourceMissingSince} is null and (${retailerOffers.expiresOn} is null or ${retailerOffers.expiresOn} >= ${today}))`.mapWith(
+        Number,
+      ),
+      fresh: sql<number>`count(*) filter (where ${retailerOffers.publicationState} = 'published' and ${retailerOffers.suppressedAt} is null and ${retailerOffers.sourceMissingSince} is null and (${retailerOffers.expiresOn} is null or ${retailerOffers.expiresOn} >= ${today}) and ${retailerOffers.lastCheckedAt} >= ${freshSince})`.mapWith(
+        Number,
+      ),
+      expiredOrSuppressed: sql<number>`count(*) filter (where ${retailerOffers.suppressedAt} is not null or ${retailerOffers.sourceMissingSince} is not null or ${retailerOffers.expiresOn} < ${today})`.mapWith(
+        Number,
+      ),
+    })
+    .from(retailerOffers);
+  const publishedOffers = row?.published ?? 0;
+  const freshOffers = row?.fresh ?? 0;
+  return {
+    publishedOffers,
+    freshOffers,
+    staleOffers: Math.max(0, publishedOffers - freshOffers),
+    expiredOrSuppressedOffers: row?.expiredOrSuppressed ?? 0,
+    freshPercent: publishedOffers > 0 ? Math.round((freshOffers * 1000) / publishedOffers) / 10 : null,
+  };
 }

@@ -12,6 +12,7 @@ import {
   deliveryRegions,
   flagOfferMatchForReview,
   publishOffer,
+  resolveOfferReport,
   unpublishOffer,
   updateProduct,
   updateRetailerOffer,
@@ -145,4 +146,19 @@ export async function confirmMatchAction(offerId: string, _state: FormState, for
   if (!result.ok) return failed(formData, result.errors);
   revalidatePath(`/editor/offers/${offerId}`);
   return succeeded("Match confirmed");
+}
+
+export async function resolveReportAction(reportId: string, formData: FormData): Promise<void> {
+  const editor = await requireEditor("offers:publish");
+  const result = await resolveOfferReport(
+    reportId,
+    { resolution: stringValue(formData, "resolution"), note: stringValue(formData, "note") },
+    actorFor(editor),
+  );
+  if (result.ok) {
+    revalidatePath("/editor/reports");
+    revalidatePath(`/editor/offers/${result.offerId}`);
+    revalidatePath(`/products/${result.productSlug}`);
+  }
+  redirect("/editor/reports");
 }

@@ -144,7 +144,7 @@ test.describe("Requests that aren't a shopper's click", () => {
     const jacket = feedRecord();
     await importRecords("e2e-clicks-prefetch", [jacket]);
     await openProductPage(page, jacket);
-    const href = (await offerRow(page, "Northgate Electricals").getByRole("link").getAttribute("href"))!;
+    const href = (await offerRow(page, "Northgate Electricals").getByRole("link", { name: /^View at / }).getAttribute("href"))!;
 
     const head = await page.request.head(href, { maxRedirects: 0 });
     expect(head.status()).toBe(302);
@@ -191,13 +191,13 @@ test.describe("Links that fail validation", () => {
     });
     await importRecords("e2e-clicks-retailer", [jacket]);
     await openProductPage(page, jacket);
-    const href = (await offerRow(page, "Click Outfitters").getByRole("link").getAttribute("href"))!;
+    const href = (await offerRow(page, "Click Outfitters").getByRole("link", { name: /^View at / }).getAttribute("href"))!;
 
     // The retailer moves to a new domain: the offer's stored links are no longer approved.
     await saveRetailer({ ...retailer, approvedDomains: ["click-outfitters-new.example"] });
     await page.reload();
     const row = offerRow(page, "Click Outfitters");
-    await expect(row.getByRole("link")).toHaveCount(0);
+    await expect(row.getByRole("link", { name: /^View at / })).toHaveCount(0);
     await expect(row).toContainText("Retailer link unavailable");
     await expect(row).toContainText("We couldn’t confirm this link goes to Click Outfitters’s website");
 
@@ -229,7 +229,7 @@ test.describe("Links that fail validation", () => {
 
     await page.goto(`/products/${slug}`);
     const row = offerRow(page, "Harbour Home");
-    await expect(row.getByRole("link")).toHaveCount(0);
+    await expect(row.getByRole("link", { name: /^View at / })).toHaveCount(0);
     await expect(row).toContainText("Retailer link unavailable");
     await expect(row).toContainText("Harbour Home hasn’t given us a link for this offer.");
     await expectNoAxeViolations(page);
@@ -241,8 +241,8 @@ test.describe("Links that fail validation", () => {
     const expiring = harbourHomeRecord(withdrawn, { expires_at: new Date(Date.now() + DAY_MS).toISOString() });
     await importRecords("e2e-clicks-expired", [withdrawn, expiring]);
     await openProductPage(page, withdrawn);
-    const withdrawnId = offerIdOf((await offerRow(page, "Northgate Electricals").getByRole("link").getAttribute("href"))!);
-    const expiringId = offerIdOf((await offerRow(page, "Harbour Home").getByRole("link").getAttribute("href"))!);
+    const withdrawnId = offerIdOf((await offerRow(page, "Northgate Electricals").getByRole("link", { name: /^View at / }).getAttribute("href"))!);
+    const expiringId = offerIdOf((await offerRow(page, "Harbour Home").getByRole("link", { name: /^View at / }).getAttribute("href"))!);
 
     await unpublishOffer(withdrawnId, { id: "e2e-editor", name: "E2E Editor" });
     const unpublished = await page.goto(`/go/${withdrawnId}`);
@@ -341,8 +341,8 @@ test.describe("Click retention", () => {
     await importRecords("e2e-clicks-retention", [affiliate, direct]);
 
     await openProductPage(page, affiliate);
-    const affiliateId = offerIdOf((await offerRow(page, "Northgate Electricals").getByRole("link").getAttribute("href"))!);
-    const directId = offerIdOf((await offerRow(page, "Harbour Home").getByRole("link").getAttribute("href"))!);
+    const affiliateId = offerIdOf((await offerRow(page, "Northgate Electricals").getByRole("link", { name: /^View at / }).getAttribute("href"))!);
+    const directId = offerIdOf((await offerRow(page, "Harbour Home").getByRole("link", { name: /^View at / }).getAttribute("href"))!);
 
     // Reference date in GMT: 90 calendar days earlier is 2026-08-27 (BST, UTC+1),
     // whose London midnight is 2026-08-26T23:00:00Z.

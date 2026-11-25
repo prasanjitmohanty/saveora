@@ -23,6 +23,7 @@ import { assessProductMatch, type MatchAssessment, type MatchCandidate, type Pro
 import {
   bundleItems,
   categories,
+  offerReports,
   products,
   retailerOffers,
   retailers,
@@ -420,6 +421,15 @@ async function applyInTransaction(tx: Transaction, input: ImportedOffer, now: Da
     partnerCategory: input.partnerCategory,
     supplied: input.sourceRecord,
   };
+  const hasOpenReports = existing
+    ? (
+        await tx
+          .select({ total: count() })
+          .from(offerReports)
+          .where(and(eq(offerReports.offerId, existing.id), eq(offerReports.status, "open")))
+      )[0]!.total > 0
+    : false;
+  const clearSuppression = !hasOpenReports && !existing?.editorUnpublished && holdReasons.length === 0;
   const row = {
     ...values,
     publicationState,
@@ -428,6 +438,7 @@ async function applyInTransaction(tx: Transaction, input: ImportedOffer, now: Da
     sourceContentHash: input.contentHash,
     sourceFetchedAt: fetchedAt,
     sourceMissingSince: null,
+    ...(clearSuppression ? { suppressedAt: null, suppressionReason: null } : {}),
     lastCheckedAt: fetchedAt,
   };
   const outcome = { productId, published: publicationState === "published", holdReasons };

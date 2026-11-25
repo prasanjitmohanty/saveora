@@ -231,6 +231,9 @@ export const retailerOffers = pgTable(
     sourceFetchedAt: timestamp("source_fetched_at", { withTimezone: true }),
     /** First fetch time at which a full feed no longer contained this offer. */
     sourceMissingSince: timestamp("source_missing_since", { withTimezone: true }),
+    /** Set when authoritative source evidence or corroborated shopper reports suppress this offer. */
+    suppressedAt: timestamp("suppressed_at", { withTimezone: true }),
+    suppressionReason: text("suppression_reason"),
     ...timestamps,
   },
   (table) => [
@@ -267,7 +270,7 @@ export const retailerOffers = pgTable(
   ],
 );
 
-export const auditEntityTypes = ["product", "retailer_offer", "ingestion_source"] as const;
+export const auditEntityTypes = ["product", "retailer_offer", "ingestion_source", "offer_report"] as const;
 export type AuditEntityType = (typeof auditEntityTypes)[number];
 
 /**
@@ -343,6 +346,61 @@ export const priceObservations = pgTable(
       "price_observations_provenance",
       sql`(${table.source} = 'feed' and ${table.feedSourceKey} is not null and ${table.firstImportRunId} is not null and ${table.lastImportRunId} is not null)
         or (${table.source} = 'editor' and ${table.editorId} is not null and ${table.editorName} is not null and ${table.auditEntryId} is not null and ${table.observationCount} = 1)`,
+    ),
+  ],
+);
+
+export const reportReasons = ["wrong_price", "dead_link", "expired_offer", "misleading_terms"] as const;
+export type ReportReason = (typeof reportReasons)[number];
+export const reportReasonEnum = pgEnum("report_reason", reportReasons);
+
+export const reportRisks = ["high", "standard"] as const;
+export type ReportRisk = (typeof reportRisks)[number];
+export const reportRiskEnum = pgEnum("report_risk", reportRisks);
+
+export const reportStatuses = ["open", "resolved"] as const;
+export type ReportStatus = (typeof reportStatuses)[number];
+export const reportStatusEnum = pgEnum("report_status", reportStatuses);
+
+export const reportResolutions = ["revalidated", "offer_unpublished", "invalid_report"] as const;
+export type ReportResolution = (typeof reportResolutions)[number];
+export const reportResolutionEnum = pgEnum("report_resolution", reportResolutions);
+
+/**
+ * Anonymous shopper reports about inaccurate Retailer Offers. No account,
+ * cookie, IP address, user agent, or user identifier is stored. Open reports
+ * immediately pause savings claims while checking; corroborated reports
+ * suppress the offer pending editorial review.
+ */
+export const offerReports = pgTable(
+  "offer_reports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    offerId: uuid("offer_id")
+      .notNull()
+      .references(() => retailerOffers.id, { onDelete: "restrict" }),
+    retailerId: uuid("retailer_id")
+      .notNull()
+      .references(() => retailers.id, { onDelete: "restrict" }),
+    reason: reportReasonEnum("reason").notNull(),
+    details: text("details"),
+    risk: reportRiskEnum("risk").notNull(),
+    status: reportStatusEnum("status").notNull().default("open"),
+    resolution: reportResolutionEnum("resolution"),
+    resolutionNote: text("resolution_note"),
+    dueBy: timestamp("due_by", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedById: text("resolved_by_id"),
+    resolvedByName: text("resolved_by_name"),
+  },
+  (table) => [
+    index("offer_reports_status_risk_idx").on(table.status, table.risk, table.dueBy),
+    index("offer_reports_offer_status_idx").on(table.offerId, table.status),
+    check(
+      "offer_reports_resolution_consistency",
+      sql`(${table.status} = 'open' and ${table.resolution} is null and ${table.resolvedAt} is null)
+        or (${table.status} = 'resolved' and ${table.resolution} is not null and ${table.resolvedAt} is not null)`,
     ),
   ],
 );
