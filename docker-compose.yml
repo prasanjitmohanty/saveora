@@ -1,0 +1,37 @@
+name: saveora
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: saveora
+      POSTGRES_PASSWORD: saveora
+      POSTGRES_DB: saveora
+    ports:
+      - "54320:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U saveora -d saveora"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  postgres-test:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: saveora
+      POSTGRES_PASSWORD: saveora
+      POSTGRES_DB: saveora_test
+    ports:
+      - "54321:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U saveora -d saveora_test"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  postgres-data:
