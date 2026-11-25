@@ -127,6 +127,13 @@
       "when": 1795634469886,
       "tag": "0017_drop_single_delivery_cost",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795635807781,
+      "tag": "0018_outbound_clicks",
+      "breakpoints": true
     }
   ]
 }

@@ -13,7 +13,6 @@ import {
 import { listBundleContents, listBundlesIncluding, type BundleItemView, type BundleSummary } from "./bundles";
 import { assessOffers, parentCategories, selectShopperVisibleOffers } from "./pricing";
 import { assessOfferPromotions, priceWithCountedCoupon, type OfferPromotions } from "./promotions";
-import { checkRetailerUrl } from "./rules";
 import {
   categories,
   products,
@@ -68,14 +67,6 @@ export type ProductDetails = ProductSummary & {
   mpn: string | null;
 };
 
-/**
- * Where a shopper can buy a Retailer Offer: the retailer's product page on one
- * of its approved domains. `affiliate` is true when the offer has an Affiliate
- * Link (attribution is added by the click-through redirect, #10); otherwise it
- * is a Direct Retailer Link that earns no commission. It never affects order.
- */
-export type RetailerLink = { url: string; affiliate: boolean };
-
 export type RetailerOfferView = {
   id: string;
   retailer: { slug: string; name: string };
@@ -86,8 +77,6 @@ export type RetailerOfferView = {
   lastCheckedAt: Date;
   /** Availability and known delivery cost per launch nation, and the source's stated restrictions. */
   delivery: OfferDelivery;
-  /** Null when the offer has no retailer URL on an approved domain. */
-  link: RetailerLink | null;
   /** Freshness of the current price, its verified saving and whether it is a Deal. */
   pricing: OfferPricing;
   /** Coupon, cashback and stated terms, and whether a coupon's saving counts; never part of `pricing` or Deal status. */
@@ -240,26 +229,22 @@ export async function getProductPage(slug: string, options: ProductPageOptions =
     asc(retailerOffers.priceMinor),
     asc(retailers.name),
   );
-  const [pricing, links, contents, includedInBundles] = await Promise.all([
+  const [pricing, offerDetails, contents, includedInBundles] = await Promise.all([
     assessOffers(offerRows, now),
     offerRows.length
       ? db
           .select({
             id: retailerOffers.id,
-            retailerUrl: retailerOffers.retailerUrl,
-            affiliateUrl: retailerOffers.affiliateUrl,
             deliveryRegions: retailerOffers.deliveryRegions,
             nonDeliveryRegions: retailerOffers.nonDeliveryRegions,
             deliveryCosts: retailerOffers.deliveryCosts,
             deliveryRestrictions: retailerOffers.deliveryRestrictions,
             vatBasis: retailerOffers.vatBasis,
-            approvedDomains: retailers.approvedDomains,
             coupon: retailerOffers.coupon,
             cashback: retailerOffers.cashback,
             purchaseConditions: retailerOffers.purchaseConditions,
           })
           .from(retailerOffers)
-          .innerJoin(retailers, eq(retailers.id, retailerOffers.retailerId))
           .where(
             inArray(
               retailerOffers.id,
@@ -270,7 +255,7 @@ export async function getProductPage(slug: string, options: ProductPageOptions =
     listBundleContents([productId]),
     listBundlesIncluding(productId),
   ]);
-  const linkRows = new Map(links.map((row) => [row.id, row]));
+  const detailsById = new Map(offerDetails.map((row) => [row.id, row]));
 
   return {
     product: details,
@@ -286,8 +271,7 @@ export async function getProductPage(slug: string, options: ProductPageOptions =
     bundleContents: contents.get(productId) ?? null,
     includedInBundles,
     offers: sortForRegion(offerRows.map((row) => {
-      const extra = linkRows.get(row.id)!;
-      const url = extra.retailerUrl?.trim();
+      const extra = detailsById.get(row.id)!;
       const currency = row.currency as Money["currency"];
       const price: Money = { amountMinor: row.priceMinor, currency };
       const offerPricing = pricing.get(row.id)!;
@@ -315,10 +299,6 @@ export async function getProductPage(slug: string, options: ProductPageOptions =
         stockStatus: row.stockStatus,
         lastCheckedAt: row.lastCheckedAt,
         delivery,
-        link:
-          url && checkRetailerUrl(url, extra.approvedDomains) === "ok"
-            ? { url, affiliate: Boolean(extra.affiliateUrl?.trim()) }
-            : null,
         pricing: offerPricing,
         promotions,
         regional: options.region

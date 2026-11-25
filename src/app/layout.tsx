@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { siteUrl } from "@/lib/site";
+import { linkClass } from "./_components/styles";
 import "./globals.css";
 
 // Read SITE_URL when rendering, so canonical URLs follow the deployment's configuration.
@@ -55,9 +56,15 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           {children}
         </main>
         <footer className="border-t border-slate-200">
-          <p className="mx-auto max-w-6xl px-4 py-6 text-sm text-slate-700">
-            Prices and availability come from retailers and can change at any time.
-          </p>
+          <div className="mx-auto max-w-6xl space-y-2 px-4 py-6 text-sm text-slate-700">
+            <p>Prices and availability come from retailers and can change at any time.</p>
+            <p>
+              We may earn commission when you buy through some retailer links.{" "}
+              <Link href="/affiliate-disclosure" className={linkClass}>
+                Affiliate disclosure
+              </Link>
+            </p>
+          </div>
         </footer>
       </body>
     </html>

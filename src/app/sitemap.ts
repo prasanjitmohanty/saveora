@@ -14,6 +14,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   return [
     { url: absoluteUrl("/") },
     { url: absoluteUrl("/how-we-rank") },
+    { url: absoluteUrl("/affiliate-disclosure") },
     ...categories.flatMap((category) => [category, ...category.children]).map((category) => ({
       url: absoluteUrl(`/categories/${category.slug}`),
     })),

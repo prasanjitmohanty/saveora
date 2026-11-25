@@ -21,10 +21,13 @@ import {
   type RetailerOfferView,
   type VerifiedSaving,
 } from "@/modules/catalog";
+import { listOfferLinks, type OfferLinkView } from "@/modules/clicks";
+import { AffiliateDisclosure } from "../../_components/affiliate-disclosure";
 import { listedName } from "../../_components/deal-list";
 import { DeliveryDetails, VatBasisNote } from "../../_components/delivery";
 import { NationForm } from "../../_components/nation-form";
 import { CashbackDetails, CouponDetails, StatedTerms } from "../../_components/promotions";
+import { RetailerAction } from "../../_components/retailer-action";
 import { dateTimeFormat, linkClass, typeLabelClass } from "../../_components/styles";
 import { parseRegion, regionHref, type SearchParams } from "../../_lib/discovery-params";
 
@@ -35,7 +38,8 @@ const loadProductPage = cache(async (slug: string, region: DeliveryRegion | null
   await connection();
   const page = await getProductPage(slug, { region: region ?? undefined });
   if (!page) notFound();
-  return page;
+  const links = await listOfferLinks(page.offers.map((offer) => offer.id));
+  return { ...page, links };
 });
 
 // A Product page is indexable while it has Retailer Offers to compare; without any it isn't informative.
@@ -55,7 +59,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
 
 export default async function ProductPage({ params, searchParams }: Props) {
   const region = parseRegion(await searchParams);
-  const { product, category, offers, bundleContents, includedInBundles } = await loadProductPage(
+  const { product, category, offers, links, bundleContents, includedInBundles } = await loadProductPage(
     (await params).slug,
     region,
   );
@@ -122,8 +126,9 @@ export default async function ProductPage({ params, searchParams }: Props) {
               marked Deal have a verified saving; the others are shown at their current price. Delivery charges are shown
               separately from the item price. Whether a link earns us commission never changes the order.
             </p>
+            <AffiliateDisclosure id="offers-affiliate-disclosure" />
             <NationForm path={`/products/${product.slug}`} region={region} />
-            <OffersTable offers={offers} region={region} />
+            <OffersTable offers={offers} links={links} region={region} />
           </>
         )}
       </section>
@@ -201,7 +206,15 @@ function IncludedInBundles({ bundles, region }: { bundles: BundleSummary[]; regi
   );
 }
 
-function OffersTable({ offers, region }: { offers: RetailerOfferView[]; region: DeliveryRegion | null }) {
+function OffersTable({
+  offers,
+  links,
+  region,
+}: {
+  offers: RetailerOfferView[];
+  links: Map<string, OfferLinkView>;
+  region: DeliveryRegion | null;
+}) {
   // Savings are only ever shown for Deals: other offers show their current price alone.
   const showSavings = offers.some((offer) => offer.pricing.isDeal);
   const showPromotions = offers.some(
@@ -298,7 +311,7 @@ function OffersTable({ offers, region }: { offers: RetailerOfferView[]; region: 
                 <time dateTime={offer.lastCheckedAt.toISOString()}>{dateTimeFormat.format(offer.lastCheckedAt)}</time>
               </td>
               <td className="py-3">
-                <RetailerLinkCell offer={offer} />
+                <RetailerAction retailerName={offer.retailer.name} link={links.get(offer.id)} />
               </td>
             </tr>
           ))}
@@ -378,30 +391,6 @@ function DealDetails({
       <p className="text-slate-700">
         Current price verified{" "}
         <time dateTime={lastVerifiedAt.toISOString()}>{dateTimeFormat.format(lastVerifiedAt)}</time>
-      </p>
-    </div>
-  );
-}
-
-/**
- * Where to buy. Affiliate Links are `rel="sponsored"`; Direct Retailer Links
- * say they earn no commission. Both open in the same tab.
- */
-function RetailerLinkCell({ offer }: { offer: RetailerOfferView }) {
-  if (!offer.link) return <span className="text-slate-700">No link available</span>;
-  return (
-    <div className="space-y-1">
-      <a
-        href={offer.link.url}
-        rel={offer.link.affiliate ? "sponsored noopener" : "noopener"}
-        className={`${linkClass} inline-flex min-h-11 items-center`}
-      >
-        View at {offer.retailer.name}
-      </a>
-      <p className="text-sm text-slate-700">
-        {offer.link.affiliate
-          ? "Affiliate link – we may earn commission"
-          : "Direct retailer link – we don’t earn commission"}
       </p>
     </div>
   );

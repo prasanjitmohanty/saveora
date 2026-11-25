@@ -17,12 +17,12 @@ export {
   type ProductPageOptions,
   type ProductSummary,
   type PublicationState,
-  type RetailerLink,
   type RetailerInput,
   type RetailerOfferInput,
   type RetailerOfferView,
   type StockStatus,
 } from "./catalog";
+export { getOfferLinkTargets, type OfferLinkTarget, type OfferVisibility } from "./links";
 export type { BundleItemView, BundleProduct, BundleSummary } from "./bundles";
 export {
   blankOfferDraft,

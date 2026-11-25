@@ -22,7 +22,8 @@
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "node --env-file-if-exists=.env --import tsx src/db/seed.ts",
     "editor:provision": "node --env-file-if-exists=.env --import tsx src/cli/provision-editor.ts",
-    "ingest:run": "node --env-file-if-exists=.env --import tsx src/cli/run-ingestion.ts"
+    "ingest:run": "node --env-file-if-exists=.env --import tsx src/cli/run-ingestion.ts",
+    "clicks:rollup": "node --env-file-if-exists=.env --import tsx src/cli/rollup-clicks.ts"
   },
   "repository": {
     "type": "git",

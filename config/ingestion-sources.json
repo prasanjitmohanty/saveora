@@ -9,6 +9,7 @@
         "path": "src/modules/ingestion/feeds/pilot-feed.json"
       },
       "mode": "full",
+      "trackingDomains": ["track.fixture-network.example"],
       "retailers": {
         "1001": "northgate-electricals",
         "1002": "harbour-home",
@@ -29,6 +30,7 @@
         "path": "src/modules/ingestion/feeds/demo-feed.json"
       },
       "mode": "full",
+      "trackingDomains": ["track.fixture-network.example"],
       "retailers": {
         "1001": "northgate-electricals",
         "1002": "harbour-home",

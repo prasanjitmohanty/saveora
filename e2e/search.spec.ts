@@ -340,8 +340,8 @@ test.describe("Comparing a Product's Retailer Offers", () => {
     await expect(rows.nth(1).getByText("Deal", { exact: true })).toBeVisible();
     await expect(rows.nth(1)).toContainText("Direct retailer link – we don’t earn commission");
     const directLink = rows.nth(1).getByRole("link", { name: "View at Harbour Home" });
-    await expect(directLink).toHaveAttribute("href", direct.link!);
-    await expect(directLink).toHaveAttribute("rel", "noopener");
+    await expect(directLink).toHaveAttribute("href", /^\/go\/[0-9a-f-]{36}$/);
+    await expect(directLink).toHaveAttribute("rel", "nofollow");
     await expect(directLink).not.toHaveAttribute("target", /.+/);
 
     await expect(rows.nth(2)).toContainText("Northgate Electricals");
@@ -350,7 +350,7 @@ test.describe("Comparing a Product's Retailer Offers", () => {
     await expect(rows.nth(2)).toContainText("Affiliate link – we may earn commission");
     await expect(rows.nth(2).getByRole("link", { name: "View at Northgate Electricals" })).toHaveAttribute(
       "rel",
-      "sponsored noopener",
+      "sponsored nofollow",
     );
     await expectNoAxeViolations(page);
   });
@@ -359,9 +359,12 @@ test.describe("Comparing a Product's Retailer Offers", () => {
 test.describe("Search engines", () => {
   const siteUrl = "http://localhost:3100";
 
-  test("robots.txt keeps crawlers out of the editor console and points to the sitemap", async ({ request }) => {
+  test("robots.txt keeps crawlers out of the editor console and click redirects and points to the sitemap", async ({
+    request,
+  }) => {
     const robots = await (await request.get("/robots.txt")).text();
     expect(robots).toContain("Disallow: /editor");
+    expect(robots).toContain("Disallow: /go");
     expect(robots).toContain(`Sitemap: ${siteUrl}/sitemap.xml`);
   });
 

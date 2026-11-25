@@ -12,8 +12,11 @@ import {
   type DealListing,
   type DiscoveryProduct,
 } from "@/modules/catalog";
+import { listOfferLinks, type OfferLinkView } from "@/modules/clicks";
 import { regionHref } from "../_lib/discovery-params";
+import { AffiliateDisclosure } from "./affiliate-disclosure";
 import { VatBasisNote } from "./delivery";
+import { RetailerAction } from "./retailer-action";
 import { dateTimeFormat, linkClass, typeLabelClass } from "./styles";
 
 /** A Product's name with its variant, as listed, e.g. "Lumio Aero Wireless Headphones – Midnight Black". */
@@ -22,20 +25,35 @@ export function listedName(product: Pick<DiscoveryProduct, "brand" | "name" | "v
   return variant ? `${productDisplayName(product)} – ${variant}` : productDisplayName(product);
 }
 
-/** Qualifying Deals as a list of cards. Headings are level `headingLevel` (default 3). */
-export function DealList({ deals, headingLevel = 3 }: { deals: DealListing[]; headingLevel?: 2 | 3 }) {
+/**
+ * Qualifying Deals as a list of cards, after the Affiliate Disclosure, each
+ * with its retailer action. Headings are level `headingLevel` (default 3).
+ */
+export async function DealList({ deals, headingLevel = 3 }: { deals: DealListing[]; headingLevel?: 2 | 3 }) {
+  const links = await listOfferLinks(deals.map((deal) => deal.offerId));
   return (
-    <ul aria-label="Deals" className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      {deals.map((deal) => (
-        <li key={deal.offerId} className="flex">
-          <DealCard deal={deal} headingLevel={headingLevel} />
-        </li>
-      ))}
-    </ul>
+    <>
+      <AffiliateDisclosure id="deals-affiliate-disclosure" />
+      <ul aria-label="Deals" className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {deals.map((deal) => (
+          <li key={deal.offerId} className="flex">
+            <DealCard deal={deal} link={links.get(deal.offerId)} headingLevel={headingLevel} />
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
-function DealCard({ deal, headingLevel }: { deal: DealListing; headingLevel: 2 | 3 }) {
+function DealCard({
+  deal,
+  link,
+  headingLevel,
+}: {
+  deal: DealListing;
+  link: OfferLinkView | undefined;
+  headingLevel: 2 | 3;
+}) {
   const Heading = headingLevel === 2 ? "h2" : "h3";
   const headingId = `deal-${deal.offerId}`;
   const saving = deal.verifiedSaving;
@@ -125,6 +143,9 @@ function DealCard({ deal, headingLevel }: { deal: DealListing; headingLevel: 2 |
       <p className="mt-auto pt-3 text-sm text-slate-700">
         Price verified <time dateTime={deal.lastVerifiedAt.toISOString()}>{dateTimeFormat.format(deal.lastVerifiedAt)}</time>
       </p>
+      <div className="mt-2">
+        <RetailerAction retailerName={deal.retailer.name} link={link} />
+      </div>
     </article>
   );
 }

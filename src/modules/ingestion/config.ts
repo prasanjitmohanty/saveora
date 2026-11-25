@@ -6,7 +6,8 @@
 // different sources without code changes:
 //   { "sources": [{ "key", "name", "enabled", "adapter": { "type": "fixture-file", "path" },
 //       "mode": "full" | "delta", "retailers": { advertiserId: retailerSlug },
-//       "categories": { partnerCategory: categorySlug } }] }
+//       "categories": { partnerCategory: categorySlug },
+//       "trackingDomains": ["track.network.example"] }] }
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { SourceAdapter } from "./adapter";
@@ -32,6 +33,21 @@ export type SourceDefinition = {
   retailers: Record<string, string>;
   /** Partner category label → controlled taxonomy category slug. */
   categories: Record<string, string>;
+  /**
+   * Hosts (and their subdomains) of the network's tracking links. An imported
+   * offer's Affiliate Link is followed only when it is on one of these; without
+   * any, its offers fall back to Direct Retailer Links.
+   */
+  trackingDomains: string[];
+};
+
+/**
+ * The query parameter each network adapter's tracking links take for the
+ * platform's own click reference (e.g. Awin's `clickref`), or null when the
+ * network has none. The fixture network stands in for Awin.
+ */
+export const clickReferenceParameters: Record<AdapterConfig["type"], string | null> = {
+  "fixture-file": "clickref",
 };
 
 const KEY_PATTERN = /^[a-z0-9][a-z0-9-]{1,62}$/;
@@ -48,6 +64,17 @@ function stringMap(value: unknown, label: string): Record<string, string> {
     throw new Error(`${label} must map text to text`);
   }
   return Object.fromEntries(Object.entries(value).map(([from, to]) => [from.trim(), (to as string).trim()]));
+}
+
+const HOST_PATTERN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+function hostList(value: unknown, label: string): string[] {
+  if (value === undefined) return [];
+  const hosts = Array.isArray(value) ? value.map((entry) => (typeof entry === "string" ? entry.trim().toLowerCase() : "")) : null;
+  if (!hosts || !hosts.every((host) => HOST_PATTERN.test(host))) {
+    throw new Error(`${label} must list host names, e.g. "track.network.example"`);
+  }
+  return hosts;
 }
 
 /** Validates Feed Source configuration. Throws with the first problem found. */
@@ -88,6 +115,7 @@ export function parseSourceConfig(content: string): SourceDefinition[] {
       mode: source.mode,
       retailers: stringMap(source.retailers, `Feed Source "${key}" retailers`),
       categories: stringMap(source.categories, `Feed Source "${key}" categories`),
+      trackingDomains: hostList(source.trackingDomains, `Feed Source "${key}" trackingDomains`),
     };
   });
 }
