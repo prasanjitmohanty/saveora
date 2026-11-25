@@ -172,6 +172,29 @@ describe("transitionCommission", () => {
       reversedMinor: 0,
     });
   });
+
+  it("never regresses approved or reversed rows when an older snapshot is re-imported", () => {
+    const approved: CommissionSnapshot = {
+      status: "approved",
+      commissionMinor: 1000,
+      approvedMinor: 1000,
+      reversedMinor: 0,
+    };
+    expect(transitionCommission(approved, baseIncoming({ status: "pending", commissionMinor: 1000 }))).toEqual({
+      changed: false,
+      ...approved,
+    });
+    const reversed: CommissionSnapshot = {
+      status: "reversed",
+      commissionMinor: 1000,
+      approvedMinor: 1000,
+      reversedMinor: 1000,
+    };
+    expect(transitionCommission(reversed, baseIncoming({ status: "approved", commissionMinor: 1000 }))).toEqual({
+      changed: false,
+      ...reversed,
+    });
+  });
 });
 
 describe("summariseCommissionEarnings", () => {

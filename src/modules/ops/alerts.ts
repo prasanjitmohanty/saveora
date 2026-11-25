@@ -64,6 +64,17 @@ export function evaluateFeedAlerts(sources: readonly FeedSourceHealthInput[], no
       continue;
     }
 
+    if (source.latestRun?.status === "running" && source.latestRun.startedAt.getTime() < now.getTime() - 3_600_000) {
+      alerts.push({
+        sourceKey: source.key,
+        sourceName: source.name,
+        severity: "critical",
+        kind: "feed_stale",
+        message: `Import Run has been running without finishing since ${source.latestRun.startedAt.toISOString()}`,
+      });
+      continue;
+    }
+
     if (source.lastSucceededAt && source.lastSucceededAt.getTime() < staleCutoffMs) {
       alerts.push({
         sourceKey: source.key,

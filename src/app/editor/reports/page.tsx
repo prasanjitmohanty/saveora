@@ -11,9 +11,9 @@ import {
 } from "@/modules/catalog";
 import { ConsoleHeader } from "../_components/console-header";
 import { DateTime } from "../_components/date-time";
-import { buttonClass, linkClass, secondaryButtonClass } from "../_components/fields";
+import { linkClass } from "../_components/fields";
 import { requireEditor } from "../_lib/require-editor";
-import { resolveReportAction } from "../console-actions";
+import { ResolveReportForm } from "./resolve-form";
 
 export const metadata: Metadata = { title: "Shopper reports" };
 
@@ -104,7 +104,6 @@ export default async function EditorReportsPage() {
 }
 
 function OpenReportCard({ report, canPublish }: { report: ConsoleOfferReport; canPublish: boolean }) {
-  const resolveAction = resolveReportAction.bind(null, report.id);
   return (
     <article aria-labelledby={`report-${report.id}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -160,33 +159,7 @@ function OpenReportCard({ report, canPublish }: { report: ConsoleOfferReport; ca
         </Link>
       </p>
 
-      {canPublish && (
-        <form action={resolveAction} className="mt-4 space-y-3 border-t border-slate-200 pt-4">
-          <div>
-            <label htmlFor={`note-${report.id}`} className="block text-sm font-medium text-slate-700">
-              Resolution note (optional)
-            </label>
-            <input
-              id={`note-${report.id}`}
-              name="note"
-              type="text"
-              maxLength={500}
-              className="mt-1 block w-full max-w-xl rounded border border-slate-400 px-3 py-2 text-sm text-slate-900"
-            />
-          </div>
-          <div className="flex flex-wrap gap-3">
-            <button type="submit" name="resolution" value="revalidated" className={buttonClass}>
-              Revalidate and keep live
-            </button>
-            <button type="submit" name="resolution" value="offer_unpublished" className={secondaryButtonClass}>
-              Unpublish offer
-            </button>
-            <button type="submit" name="resolution" value="invalid_report" className={secondaryButtonClass}>
-              Dismiss as invalid report
-            </button>
-          </div>
-        </form>
-      )}
+      {canPublish && <ResolveReportForm reportId={report.id} />}
     </article>
   );
 }

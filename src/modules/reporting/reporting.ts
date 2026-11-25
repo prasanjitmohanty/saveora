@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { and, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { isCalendarDate, londonLocalToInstant } from "@/lib/london-time";
+import { isCalendarDate, londonEndOfDateExclusive, londonLocalToInstant } from "@/lib/london-time";
 import {
   listRetailersWithIds,
   summariseCatalogFreshness,
@@ -255,6 +255,7 @@ export async function getOwnerReport(
 
   const commissionConditions: SQL[] = [];
   let reportSince: Date | undefined;
+  let reportBefore: Date | undefined;
   if (periodStart) {
     const startInstant = londonLocalToInstant(`${periodStart}T00:00`);
     if (startInstant) {
@@ -263,10 +264,11 @@ export async function getOwnerReport(
     }
   }
   if (periodEnd) {
-    const [y, m, d] = periodEnd.split("-").map(Number);
-    const nextDay = new Date(Date.UTC(y!, m! - 1, d! + 1)).toISOString().slice(0, 10);
-    const endExclusive = londonLocalToInstant(`${nextDay}T00:00`);
-    if (endExclusive) commissionConditions.push(sql`${affiliateCommissions.occurredAt} < ${endExclusive}`);
+    const endExclusive = londonEndOfDateExclusive(periodEnd);
+    if (endExclusive) {
+      commissionConditions.push(sql`${affiliateCommissions.occurredAt} < ${endExclusive}`);
+      reportBefore = endExclusive;
+    }
   }
 
   const db = getDb();
@@ -284,7 +286,7 @@ export async function getOwnerReport(
       .from(affiliateCommissions)
       .where(commissionConditions.length ? and(...commissionConditions) : undefined),
     summariseCatalogFreshness({ now }),
-    summariseReportQuality({ since: reportSince, now }),
+    summariseReportQuality({ since: reportSince, before: reportBefore, now }),
     listRetailersWithIds(),
     listAffiliatePrograms(),
     db

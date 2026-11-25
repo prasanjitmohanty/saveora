@@ -85,6 +85,7 @@ export function parseCommissionReport(content: string): ParsedCommissionReport {
 
   const transactions: IncomingCommission[] = [];
   const rejected: RejectedCommissionRow[] = [];
+  const seenTransactionIds = new Set<string>();
 
   raw.transactions.forEach((entry, index) => {
     const position = index + 1;
@@ -95,6 +96,11 @@ export function parseCommissionReport(content: string): ParsedCommissionReport {
     const reasons: string[] = [];
     const transactionId = typeof entry.transaction_id === "string" ? entry.transaction_id.trim() : "";
     if (!transactionId) reasons.push("Missing transaction_id");
+    else if (seenTransactionIds.has(transactionId)) {
+      reasons.push(`Duplicate transaction_id "${transactionId}" in the same report`);
+    } else {
+      seenTransactionIds.add(transactionId);
+    }
 
     const forbidden = Object.keys(entry).filter((key) => FORBIDDEN_IDENTITY_FIELDS.has(key.toLowerCase()));
     if (forbidden.length) {
@@ -175,15 +181,24 @@ export function transitionCommission(
   existing: CommissionSnapshot | null,
   incoming: IncomingCommission,
 ): CommissionTransition {
+  // Never regress an approved or reversed commission back to pending, and never
+  // wipe a reversal if an older approved snapshot is re-imported.
+  if (existing) {
+    if (incoming.status === "pending" && existing.status !== "pending") {
+      return { changed: false, ...existing };
+    }
+    if (incoming.status === "approved" && existing.status === "reversed") {
+      return { changed: false, ...existing };
+    }
+  }
+
   let approvedMinor = existing?.approvedMinor ?? 0;
   let reversedMinor = existing?.reversedMinor ?? 0;
   const commissionMinor = incoming.commissionMinor;
 
   if (incoming.status === "pending") {
-    if (!existing) {
-      approvedMinor = 0;
-      reversedMinor = 0;
-    }
+    approvedMinor = 0;
+    reversedMinor = 0;
   } else if (incoming.status === "approved") {
     approvedMinor = commissionMinor;
     reversedMinor = 0;

@@ -148,17 +148,20 @@ export async function confirmMatchAction(offerId: string, _state: FormState, for
   return succeeded("Match confirmed");
 }
 
-export async function resolveReportAction(reportId: string, formData: FormData): Promise<void> {
+export async function resolveReportAction(
+  reportId: string,
+  _state: FormState,
+  formData: FormData,
+): Promise<FormState> {
   const editor = await requireEditor("offers:publish");
   const result = await resolveOfferReport(
     reportId,
     { resolution: stringValue(formData, "resolution"), note: stringValue(formData, "note") },
     actorFor(editor),
   );
-  if (result.ok) {
-    revalidatePath("/editor/reports");
-    revalidatePath(`/editor/offers/${result.offerId}`);
-    revalidatePath(`/products/${result.productSlug}`);
-  }
+  if (!result.ok) return failed(formData, result.errors);
+  revalidatePath("/editor/reports");
+  revalidatePath(`/editor/offers/${result.offerId}`);
+  revalidatePath(`/products/${result.productSlug}`);
   redirect("/editor/reports");
 }

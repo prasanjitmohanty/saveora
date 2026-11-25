@@ -111,6 +111,13 @@ test.describe("Production readiness and launch gates", () => {
       await page.goto(path);
       await expectNoAxeViolations(page);
     }
+
+    // Product page offers and click-through actions are keyboard-focusable and WCAG 2.2 AA clean.
+    await page.goto("/products/lumio-pulse-wireless-earbuds-white");
+    await expectNoAxeViolations(page);
+    const retailerLink = page.getByRole("link", { name: /^View at / }).first();
+    await retailerLink.focus();
+    await expect(retailerLink).toBeFocused();
   });
 
   test("pausing ingestion independently leaves public browsing and health unaffected", async ({ request }) => {

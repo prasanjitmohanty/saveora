@@ -33,7 +33,7 @@ echo "3/4 Restoring dump into $DRILL_DB..."
 docker exec -i "$CONTAINER" pg_restore -U "$DB_USER" -d "$DRILL_DB" --no-owner --no-privileges < "$DUMP_FILE"
 
 echo "4/4 Verifying table counts match between $SOURCE_DB and $DRILL_DB..."
-for table in categories retailers products retailer_offers price_observations outbound_clicks offer_reports affiliate_commissions; do
+for table in categories retailers products retailer_offers price_observations audit_entries import_runs outbound_clicks outbound_click_daily_counts offer_reports affiliate_commissions; do
   SRC_COUNT=$(docker exec "$CONTAINER" psql -U "$DB_USER" -d "$SOURCE_DB" -tAc "SELECT count(*) FROM $table;")
   DST_COUNT=$(docker exec "$CONTAINER" psql -U "$DB_USER" -d "$DRILL_DB" -tAc "SELECT count(*) FROM $table;")
   if [ "$SRC_COUNT" != "$DST_COUNT" ]; then

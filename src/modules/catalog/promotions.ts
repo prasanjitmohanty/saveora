@@ -179,7 +179,7 @@ export function assessOfferPromotions(input: OfferPromotionsInput): OfferPromoti
     coupon: input.coupon,
     checkedAt: input.lastCheckedAt,
     price,
-    priceFresh: pricing.freshness === "fresh",
+    priceFresh: pricing.freshness === "fresh" && !pricing.claimsPausedForReport,
     priceAlreadyReduced:
       pricing.verifiedSaving !== null ||
       (input.comparisonPrice !== null && input.comparisonPrice.amountMinor > price.amountMinor),

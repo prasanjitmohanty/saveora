@@ -9,7 +9,7 @@ import { ReportOfferForm } from "./report-form";
 export const metadata: Metadata = {
   title: "Report an offer issue",
   description: "Report an inaccurate price, dead link, expired offer, or misleading terms without an account.",
-  robots: { index: false, follow: false },
+  robots: { index: false, follow: true },
 };
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };

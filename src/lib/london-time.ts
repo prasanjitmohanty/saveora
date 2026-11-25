@@ -67,3 +67,11 @@ export function londonLocalToInstant(value: string): Date | null {
   // A time skipped by the spring-forward change: read it as GMT.
   return new Date(wallClockAsUtc);
 }
+
+/** The exclusive upper bound (next day 00:00 Europe/London) for an inclusive London `YYYY-MM-DD` date. */
+export function londonEndOfDateExclusive(date: string): Date | null {
+  if (!isCalendarDate(date)) return null;
+  const [y, m, d] = date.split("-").map(Number);
+  const nextDay = new Date(Date.UTC(y!, m! - 1, d! + 1)).toISOString().slice(0, 10);
+  return londonLocalToInstant(`${nextDay}T00:00`);
+}

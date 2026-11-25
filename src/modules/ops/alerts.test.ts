@@ -78,4 +78,24 @@ describe("evaluateFeedAlerts", () => {
       }),
     ]);
   });
+
+  it("raises a critical alert when an Import Run is stuck running for over an hour", () => {
+    const result = evaluateFeedAlerts(
+      [
+        healthy({
+          latestRun: { status: "running", startedAt: hoursAgo(2), finishedAt: null, failureReason: null },
+          lastSucceededAt: null,
+        }),
+      ],
+      now,
+    );
+    expect(result.status).toBe("degraded");
+    expect(result.alerts).toEqual([
+      expect.objectContaining({
+        sourceKey: "pilot-fixture-feed",
+        severity: "critical",
+        kind: "feed_stale",
+      }),
+    ]);
+  });
 });

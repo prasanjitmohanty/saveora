@@ -3,11 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { importCommissionReport, type RejectedCommissionRow } from "@/modules/reporting";
 import { actorFor } from "../_lib/actor";
-import { stringValue } from "../_lib/form-state";
+import { failed, stringValue, type FormState } from "../_lib/form-state";
 import { requireEditor } from "../_lib/require-editor";
 
-export type CommissionImportFormState = {
-  error?: string;
+export type CommissionImportFormState = FormState & {
   imported?: {
     feedSourceKey: string;
     periodStart: string;
@@ -24,15 +23,17 @@ export async function importCommissionReportAction(
   const editor = await requireEditor("commissions:import");
   const sourceKey = stringValue(formData, "sourceKey");
   const reportJson = stringValue(formData, "reportJson");
-  if (!sourceKey.trim()) return { error: "Select a Feed Source." };
-  if (!reportJson.trim()) return { error: "Paste a commission report JSON payload." };
+  const errors: Record<string, string> = {};
+  if (!sourceKey.trim()) errors.sourceKey = "Select a Feed Source.";
+  if (!reportJson.trim()) errors.reportJson = "Paste a commission report JSON payload.";
+  if (Object.keys(errors).length) return failed(formData, errors);
 
   const result = await importCommissionReport({
     sourceKey,
     reportJson,
     actor: actorFor(editor),
   });
-  if (!result.ok) return { error: result.error };
+  if (!result.ok) return failed(formData, { reportJson: result.error });
   revalidatePath("/editor/reporting");
   return {
     imported: {

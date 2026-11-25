@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { londonLocalToInstant } from "@/lib/london-time";
+import { londonEndOfDateExclusive, londonLocalToInstant } from "@/lib/london-time";
 import { getOfferLinkTargets, type OfferLinkTarget } from "@/modules/catalog";
 import { getAffiliateProgram, type AffiliateProgram } from "@/modules/ingestion";
 import { chooseOfferLink, destinationFor, type OfferLink, type UnavailableReason } from "./links";
@@ -213,10 +213,7 @@ export async function summariseOutboundClicks(
     dailyConditions.push(gte(outboundClickDailyCounts.day, options.periodStart));
   }
   if (options.periodEnd) {
-    // Inclusive end date: strictly before next London midnight (approx +24h; exact via next calendar day).
-    const [y, m, d] = options.periodEnd.split("-").map(Number);
-    const nextDay = new Date(Date.UTC(y!, m! - 1, d! + 1)).toISOString().slice(0, 10);
-    const endExclusive = londonLocalToInstant(`${nextDay}T00:00`);
+    const endExclusive = londonEndOfDateExclusive(options.periodEnd);
     if (endExclusive) rawConditions.push(sql`${outboundClicks.clickedAt} < ${endExclusive}`);
     dailyConditions.push(lte(outboundClickDailyCounts.day, options.periodEnd));
   }

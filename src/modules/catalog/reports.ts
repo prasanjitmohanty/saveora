@@ -1,7 +1,7 @@
 // Shopper reports, authoritative source suppression, and editorial report
 // resolution. Shopper reports never collect accounts, cookies, IP addresses,
 // or user identifiers.
-import { and, asc, count, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { londonDate } from "@/lib/london-time";
 import type { Money } from "@/lib/money";
@@ -403,6 +403,8 @@ export async function resolveOfferReport(
         suppressedAt: retailerOffers.suppressedAt,
         suppressionReason: retailerOffers.suppressionReason,
         needsMatchReview: retailerOffers.needsMatchReview,
+        publicationHoldReasons: retailerOffers.publicationHoldReasons,
+        expiresOn: retailerOffers.expiresOn,
       })
       .from(retailerOffers)
       .innerJoin(products, eq(products.id, retailerOffers.productId))
@@ -460,7 +462,12 @@ export async function resolveOfferReport(
         },
       });
     } else if (typedResolution === "revalidated") {
-      const nextState = offer.needsMatchReview ? offer.publicationState : "published";
+      const today = londonDate(now);
+      const canPublish =
+        !offer.needsMatchReview &&
+        offer.publicationHoldReasons.length === 0 &&
+        (offer.expiresOn === null || offer.expiresOn >= today);
+      const nextState = canPublish ? "published" : offer.publicationState === "published" ? "unpublished" : offer.publicationState;
       await tx
         .update(retailerOffers)
         .set({
@@ -532,10 +539,13 @@ export type ReportQualitySummary = {
 
 /** Aggregate shopper-report quality metrics for owner reporting (Issue #12). */
 export async function summariseReportQuality(
-  options: { since?: Date; now?: Date } = {},
+  options: { since?: Date; before?: Date; now?: Date } = {},
 ): Promise<ReportQualitySummary> {
   const now = options.now ?? new Date();
-  const where = options.since ? gte(offerReports.createdAt, options.since) : undefined;
+  const conditions: SQL[] = [];
+  if (options.since) conditions.push(gte(offerReports.createdAt, options.since));
+  if (options.before) conditions.push(lt(offerReports.createdAt, options.before));
+  const where = conditions.length ? and(...conditions) : undefined;
   const [row] = await getDb()
     .select({
       total: count(),
